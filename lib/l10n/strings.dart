@@ -388,11 +388,12 @@ final Str strPt = Str(
 
 /// Risolve la lingua: 'system' usa la lingua del dispositivo; it/en/pt
 /// esplicite; qualunque altra lingua di sistema → inglese.
+String resolveLanguageCode(String pref) => pref == 'system'
+    ? ui.PlatformDispatcher.instance.locale.languageCode
+    : pref;
+
 Str resolveStrings(String pref) {
-  final code = pref == 'system'
-      ? ui.PlatformDispatcher.instance.locale.languageCode
-      : pref;
-  switch (code) {
+  switch (resolveLanguageCode(pref)) {
     case 'it':
       return strIt;
     case 'pt':

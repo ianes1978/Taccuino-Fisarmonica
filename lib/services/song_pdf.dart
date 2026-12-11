@@ -1,0 +1,315 @@
+import 'dart:typed_data';
+
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
+import '../models/entry.dart';
+import '../models/notation.dart';
+
+Future<Uint8List> buildSongPdf({
+  required List<Entry> entries,
+  required List<Entry> bassEntries,
+  required String heading,
+  required bool italian,
+  required String language,
+}) {
+  final doc = pw.Document();
+  final mono = pw.Font.courier();
+  final monoBold = pw.Font.courierBold();
+
+  pw.Widget token(String t) => pw.Container(
+    padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+    decoration: pw.BoxDecoration(
+      border: pw.Border.all(color: PdfColors.grey600, width: 0.5),
+      borderRadius: pw.BorderRadius.circular(3),
+    ),
+    child: pw.Text(t, style: pw.TextStyle(font: mono, fontSize: 12)),
+  );
+
+  String giro(Entry a) =>
+      a.basses.map((c) => bassLabel(c, italian: italian)).join(' ');
+
+  // Layout a "sistemi": righe di voci; sotto le voci coperte da un appunto
+  // di bassi, il giro in GRASSETTO allineato. La linea di copertura alterna
+  // continua e tratteggiata fra appunti adiacenti: leggibile anche in
+  // bianco e nero, pure quando il giro prosegue nella riga successiva.
+  // Courier è monospaziato: larghezza carattere = 0.6 * corpo.
+  const tokenFs = 12.0;
+  const bassFs = 11.0;
+  const gap = 6.0;
+  double tokenW(String t) => t.length * tokenFs * 0.6 + 13;
+  final avail = PdfPageFormat.a4.width - 64; // margini 32 + 32
+
+  final anns = List.of(bassEntries)
+    ..sort((a, b) => a.anchorStart.compareTo(b.anchorStart));
+  final labelDone = <Entry>{};
+  final shown = <Entry>{};
+
+  final body = <pw.Widget>[];
+  var line = <(int, String, double)>[];
+  var lineW = 0.0;
+
+  pw.Widget lineWidget(List<(int, String, double)> line) {
+    final xs = <double>[];
+    var x = 0.0;
+    for (final t in line) {
+      xs.add(x);
+      x += t.$3 + gap;
+    }
+    final segs = <pw.Widget>[];
+    final labels = <(double, double, double)>[];
+    var bassHeight = 1.5;
+    for (final a in anns) {
+      int? first;
+      int? last;
+      for (var k = 0; k < line.length; k++) {
+        if (line[k].$1 >= a.anchorStart && line[k].$1 < a.anchorEnd) {
+          first ??= k;
+          last = k;
+        }
+      }
+      if (first == null || last == null) continue;
+      shown.add(a);
+      final left = xs[first];
+      final w = xs[last] + line[last].$3 - left;
+      // Linea continua o tratteggiata, alternate fra appunti adiacenti.
+      final dashedLine = anns.indexOf(a).isOdd;
+      // Etichetta solo sul primo segmento; le continuazioni hanno la linea.
+      final label = labelDone.contains(a) ? '' : giro(a);
+      labelDone.add(a);
+      segs.add(
+        pw.Positioned(
+          left: left,
+          top: 0,
+          child: dashedLine
+              ? pw.Container(
+                  width: w,
+                  height: 1.5,
+                  decoration: const pw.BoxDecoration(
+                    border: pw.Border(
+                      bottom: pw.BorderSide(
+                        color: PdfColors.black,
+                        width: 1.5,
+                        style: pw.BorderStyle.dashed,
+                      ),
+                    ),
+                  ),
+                )
+              : pw.Container(width: w, height: 1.5, color: PdfColors.black),
+        ),
+      );
+      if (label.isNotEmpty) {
+        const charWidth = bassFs * 0.6;
+        final labelW = label.length * charWidth + 2;
+        final width = (labelW > w ? labelW : w).clamp(0, avail).toDouble();
+        final labelLeft = (left + (w - width) / 2)
+            .clamp(0, avail - width)
+            .toDouble();
+        // Impagina i giri lunghi prima di misurare la corsia. Le etichette
+        // di intervalli adiacenti possono occupare corsie diverse.
+        final maxChars = ((width - 2) / charWidth + 0.0001).floor();
+        final rows = <String>[];
+        var row = '';
+        for (final button in label.split(' ')) {
+          if (row.isNotEmpty && row.length + 1 + button.length > maxChars) {
+            rows.add(row);
+            row = '';
+          }
+          row = row.isEmpty ? button : '$row $button';
+        }
+        rows.add(row);
+
+        var top = 3.0;
+        for (final (start, end, labelBottom) in labels) {
+          if (start < labelLeft + width &&
+              end > labelLeft &&
+              labelBottom > top) {
+            top = labelBottom + 2;
+          }
+        }
+        final bottom = top + rows.length * bassFs * 1.3;
+        labels.add((labelLeft, labelLeft + width, bottom));
+        if (bottom > bassHeight) bassHeight = bottom;
+        segs.add(
+          pw.Positioned(
+            left: labelLeft,
+            top: top,
+            child: pw.SizedBox(
+              width: width,
+              child: pw.Text(
+                rows.join('\n'),
+                textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(font: monoBold, fontSize: bassFs),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    final melody = pw.Row(
+      mainAxisSize: pw.MainAxisSize.min,
+      children: [
+        for (var k = 0; k < line.length; k++)
+          pw.Padding(
+            padding: pw.EdgeInsets.only(right: k == line.length - 1 ? 0 : gap),
+            child: pw.SizedBox(width: line[k].$3, child: token(line[k].$2)),
+          ),
+      ],
+    );
+    if (segs.isEmpty) {
+      return pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 6),
+        child: melody,
+      );
+    }
+    return pw.Padding(
+      padding: const pw.EdgeInsets.only(bottom: 8),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          melody,
+          pw.SizedBox(height: 2),
+          pw.SizedBox(
+            width: avail,
+            height: bassHeight,
+            child: pw.Stack(children: segs),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void flushLine() {
+    if (line.isEmpty) return;
+    body.add(lineWidget(line));
+    line = <(int, String, double)>[];
+    lineW = 0;
+  }
+
+  for (var i = 0; i < entries.length; i++) {
+    final e = entries[i];
+    if (e.isText) {
+      flushLine();
+      body.add(
+        pw.Padding(
+          padding: pw.EdgeInsets.only(top: body.isEmpty ? 0 : 14, bottom: 6),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                e.label ?? '',
+                style: pw.TextStyle(font: monoBold, fontSize: 14),
+              ),
+              pw.SizedBox(height: 2),
+              pw.Container(height: 1, width: 110, color: PdfColors.grey700),
+            ],
+          ),
+        ),
+      );
+      continue;
+    }
+    final text = e.isBass ? giro(e) : formatEntry(e, italian: italian);
+    final estimatedWidth = tokenW(text);
+    final w = estimatedWidth > avail ? avail : estimatedWidth;
+    if (line.isNotEmpty && lineW + gap + w > avail) flushLine();
+    lineW = line.isEmpty ? w : lineW + gap + w;
+    line.add((i, text, w));
+  }
+  flushLine();
+
+  final leftover = anns.where((a) => !shown.contains(a)).toList();
+  if (leftover.isNotEmpty) {
+    body.add(
+      pw.Padding(
+        padding: const pw.EdgeInsets.only(top: 6),
+        child: pw.Text(
+          leftover.map(giro).join('   '),
+          style: pw.TextStyle(font: monoBold, fontSize: bassFs),
+        ),
+      ),
+    );
+  }
+
+  doc.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(32),
+      maxPages: body.length + 2,
+      build: (context) => [
+        pw.Text(heading, style: pw.TextStyle(font: monoBold, fontSize: 20)),
+        pw.SizedBox(height: 10),
+        _legend(italian: italian, language: language),
+        pw.SizedBox(height: 14),
+        ...body,
+      ],
+    ),
+  );
+
+  return doc.save();
+}
+
+pw.Widget _legend({required bool italian, required String language}) {
+  final (title, right, fingers, timing, left, buttons) = switch (language) {
+    'it' => (
+      'Come leggere il brano',
+      'Destra: nome e ottava (4 = ottava del Do centrale). # = diesis.',
+      'Dita: 1 = pollice, 5 = mignolo. (3-1) = passa dal dito 3 al dito 1.',
+      '[...] insieme; {...} in rapida successione; -- prolunga la durata.',
+      'Sinistra: il giro di bassi si legge da sinistra a destra. La linea indica le note da accompagnare.',
+      'Maiuscolo: basso. Minuscolo: contrabbasso. M/m/7/d: maggiore, minore, settima, diminuito.',
+    ),
+    'pt' => (
+      'Como ler a música',
+      'Mão direita: nome e oitava (4 = oitava do dó central). # = sustenido.',
+      'Dedos: 1 = polegar, 5 = mínimo. (3-1) = troque do dedo 3 para o 1.',
+      '[...] juntos; {...} em sequência rápida; -- prolonga a duração.',
+      'Mão esquerda: leia os baixos da esquerda para a direita. A linha sob as notas indica o trecho.',
+      'Maiúscula: baixo. Minúscula: contrabaixo. M/m/7/d: maior, menor, sétima, diminuto.',
+    ),
+    _ => (
+      'How to read the song',
+      'Right hand: note name and octave (4 = middle C octave). # = sharp.',
+      'Fingers: 1 = thumb, 5 = little finger. (3-1) = switch from finger 3 to 1.',
+      '[...] together; {...} in quick succession; -- extends the duration.',
+      'Left hand: read the bass pattern from left to right. The line under the notes marks its span.',
+      'Uppercase: bass. Lowercase: counterbass. M/m/7/d: major, minor, seventh, diminished.',
+    ),
+  };
+
+  final note = noteLabel(60, italian: italian);
+  final sharp = noteLabel(61, italian: italian);
+  final bass = bassLabel(12, italian: italian);
+  final counterbass = bassLabel(0, italian: italian);
+  final chords = [
+    24,
+    36,
+    48,
+    60,
+  ].map((code) => bassLabel(code, italian: italian)).join('  ');
+  final examples = '$bass  $counterbass  $chords';
+  final bodyStyle = pw.TextStyle(font: pw.Font.helvetica(), fontSize: 9);
+  return pw.Container(
+    width: double.infinity,
+    padding: const pw.EdgeInsets.all(8),
+    decoration: pw.BoxDecoration(
+      color: PdfColors.grey100,
+      border: pw.Border.all(color: PdfColors.grey500, width: 0.5),
+    ),
+    child: pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Text(
+          title,
+          style: pw.TextStyle(font: pw.Font.helveticaBold(), fontSize: 11),
+        ),
+        pw.SizedBox(height: 3),
+        pw.Text('$right $note, $sharp(3)--', style: bodyStyle),
+        pw.Text(fingers, style: bodyStyle),
+        pw.Text(timing, style: bodyStyle),
+        pw.SizedBox(height: 3),
+        pw.Text(left, style: bodyStyle),
+        pw.Text('$buttons  ($examples)', style: bodyStyle),
+      ],
+    ),
+  );
+}

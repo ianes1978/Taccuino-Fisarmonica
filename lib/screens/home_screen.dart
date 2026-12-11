@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/strings.dart';
+import '../models/entry.dart';
 import '../models/saved_song.dart';
 import '../services/export_service.dart';
 import '../state/app_state.dart';
@@ -163,14 +165,35 @@ Future<void> _exportPdf(BuildContext context, AppState state) async {
     confirm: state.tr.export,
     cancel: state.tr.cancel,
   );
-  if (title == null) return; // annullato
-  final t = title.trim();
+  if (title == null || !context.mounted) return;
+  final trimmedTitle = title.trim();
+  await _shareSongPdf(
+    context,
+    state,
+    entries: state.sequence,
+    bassEntries: state.bassSeq,
+    title: trimmedTitle.isEmpty ? null : trimmedTitle,
+  );
+}
+
+Future<void> _shareSongPdf(
+  BuildContext context,
+  AppState state, {
+  required List<Entry> entries,
+  required List<Entry> bassEntries,
+  required String? title,
+}) async {
+  if (entries.isEmpty && bassEntries.isEmpty) {
+    _toast(context, state.tr.nothingToExport);
+    return;
+  }
   try {
     await ExportService.exportPdf(
-      entries: state.sequence,
-      bassEntries: state.bassSeq,
+      entries: entries,
+      bassEntries: bassEntries,
       italian: state.italian,
-      title: t.isEmpty ? null : t,
+      language: resolveLanguageCode(state.uiLang),
+      title: title,
     );
   } catch (_) {
     if (context.mounted) _toast(context, state.tr.pdfExportFailed);
@@ -429,6 +452,15 @@ void _showLoadSheet(BuildContext context, AppState state) {
                                     ),
                                   );
                                   break;
+                                case 'pdf':
+                                  _shareSongPdf(
+                                    context,
+                                    state,
+                                    entries: s.entries,
+                                    bassEntries: s.bassEntries,
+                                    title: s.name,
+                                  );
+                                  break;
                                 case 'json':
                                   ExportService.exportSongJson(s);
                                   break;
@@ -443,6 +475,8 @@ void _showLoadSheet(BuildContext context, AppState state) {
                             itemBuilder: (_) => [
                               _menuItem('preview', Icons.visibility_outlined,
                                   state.tr.preview),
+                              _menuItem('pdf', Icons.picture_as_pdf_outlined,
+                                  state.tr.menuExportPdf),
                               _menuItem('json', Icons.download_outlined,
                                   state.tr.exportJson),
                               _menuItem('rename', Icons.edit_outlined,
