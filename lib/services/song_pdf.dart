@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../models/entry.dart';
 import '../models/notation.dart';
+import 'song_pdf_key_maps.dart';
 
 Future<Uint8List> buildSongPdf({
   required List<Entry> entries,
@@ -309,6 +310,8 @@ pw.Widget _legend({required bool italian, required String language}) {
         pw.SizedBox(height: 3),
         pw.Text(left, style: bodyStyle),
         pw.Text('$buttons  ($examples)', style: bodyStyle),
+        pw.SizedBox(height: 8),
+        songPdfKeyMaps(italian: italian, language: language),
       ],
     ),
   );

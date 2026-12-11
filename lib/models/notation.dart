@@ -5,6 +5,10 @@ import 'entry.dart';
 const int kLowMidi = 59;
 const int kHighMidi = 84;
 
+/// Righe per quinte e colonne della bottoniera Stradella dell'app.
+const kStradellaFifths = [6, 11, 4, 9, 2, 7, 0, 5, 10, 3, 8, 1];
+const kStradellaColumns = ['3ª', 'B', 'M', 'm', '7', 'd'];
+
 /// Massimo numero di trattini di durata.
 const int kMaxLen = 8;
 

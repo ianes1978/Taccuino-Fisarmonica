@@ -27,10 +27,6 @@ class _BassBoardState extends State<BassBoard> {
   /// dei bassi come sulla bottoniera reale.
   static const double diag = 22;
 
-  /// Righe per quinte (dall'alto): Fa#, Si, Mi, La, Re, Sol, DO, Fa,
-  /// Sib, Mib, Lab, Reb — i diesis verso l'alto, i bemolli verso il basso.
-  static const List<int> _fifths = [6, 11, 4, 9, 2, 7, 0, 5, 10, 3, 8, 1];
-
   /// Indice della riga del Do.
   static const int _doRow = 6;
 
@@ -83,12 +79,12 @@ class _BassBoardState extends State<BassBoard> {
                     width: constraints.maxWidth,
                     child: Stack(
                       children: [
-                        for (var r = 0; r < _fifths.length; r++)
+                        for (var r = 0; r < kStradellaFifths.length; r++)
                           for (var type = 0; type < 6; type++)
                             Positioned(
                               left: type * colW + (colW - btn) / 2,
                               top: _topOf(r, type),
-                              child: _button(_fifths[r], type),
+                              child: _button(kStradellaFifths[r], type),
                             ),
                       ],
                     ),
@@ -104,7 +100,6 @@ class _BassBoardState extends State<BassBoard> {
 
   /// Intestazione colonne: 3ª  B  M  m  7  d
   Widget _header() {
-    const labels = ['3ª', 'B', 'M', 'm', '7', 'd'];
     return Container(
       height: 26,
       decoration: const BoxDecoration(
@@ -113,7 +108,7 @@ class _BassBoardState extends State<BassBoard> {
       ),
       child: Row(
         children: [
-          for (final l in labels)
+          for (final l in kStradellaColumns)
             Expanded(
               child: Center(
                 child: Text(l,
