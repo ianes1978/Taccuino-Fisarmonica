@@ -25,6 +25,16 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - run: flutter build windows --release
+      - name: Check packaged executable starts
+        shell: pwsh
+        run: |
+          $release = Resolve-Path build/windows/x64/runner/Release
+          $app = Start-Process (Join-Path $release taccuino_fisarmonica.exe) -WorkingDirectory $release -PassThru
+          try {
+            if ($app.WaitForExit(8000)) { throw "Application exited during startup ($($app.ExitCode))" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Taccuino-Fisarmonica-Windows-x64
