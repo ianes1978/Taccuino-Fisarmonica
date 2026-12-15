@@ -601,18 +601,23 @@ class AppState extends ChangeNotifier {
   void onBassTap(int code) {
     _playBassCode(code);
     if (practiceMode) return;
+    appendBassPattern([code]);
+  }
+
+  bool appendBassPattern(List<int> codes) {
+    if (codes.isEmpty || codes.any((c) => c < 0 || c >= 72)) return false;
     final sel = selectedBass;
     if (sel != null && sel >= 0 && sel < bassSeq.length) {
       // Appunto selezionato: il bottone si accoda al giro.
-      bassSeq[sel].addBass(code);
+      bassSeq[sel].basses.addAll(codes);
       bassFocusIdx = null;
       _commit();
-      return;
+      return true;
     }
     if (!hasBassRange || sequence.isEmpty) {
       // Nessun bersaglio: suona soltanto.
       notifyListeners();
-      return;
+      return false;
     }
     final start = bassSelStart!.clamp(0, sequence.length - 1);
     final span = (bassSelEnd!.clamp(0, sequence.length - 1)) - start + 1;
@@ -620,7 +625,7 @@ class AppState extends ChangeNotifier {
     final existing = bassSeq
         .indexWhere((e) => e.anchorStart == start && e.anchorSpan == span);
     if (existing >= 0) {
-      bassSeq[existing].addBass(code);
+      bassSeq[existing].basses.addAll(codes);
       selectedBass = existing;
     } else {
       // Mai sovrapposto a un altro appunto (la selezione è già vincolata;
@@ -629,9 +634,9 @@ class AppState extends ChangeNotifier {
           .any((b) => start < b.anchorEnd && b.anchorStart < start + span);
       if (overlaps) {
         notifyListeners();
-        return;
+        return false;
       }
-      final e = Entry.bass([code], anchorStart: start, anchorSpan: span);
+      final e = Entry.bass(List.of(codes), anchorStart: start, anchorSpan: span);
       var at = bassSeq.indexWhere((b) => b.anchorStart > start);
       if (at < 0) at = bassSeq.length;
       bassSeq.insert(at, e);
@@ -639,6 +644,7 @@ class AppState extends ChangeNotifier {
     }
     bassFocusIdx = null;
     _commit();
+    return true;
   }
 
   void selectBassEntry(int index, {bool playSound = true}) {

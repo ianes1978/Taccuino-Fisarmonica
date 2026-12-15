@@ -79,7 +79,8 @@ Esc annulla la modifica in corso.
 
 Per la mano sinistra, cliccare il **+ rosso** sotto una nota o trascinarlo fino
 all'ultima voce da accompagnare. Premere i bottoni Stradella per scrivere il
-giro e concludere con Invio. Cliccando sulla sigla dei bassi compaiono le
+giro, oppure digitare direttamente nel campo rosso (per esempio `C CM G7`
+o `Do DoM Sol7`) e concludere con Invio. Cliccando sulla sigla dei bassi compaiono le
 maniglie rosse per modificare l'estensione dell'accompagnamento.
 
 Per distribuire l'app usare `flutter build windows --release` e copiare tutta

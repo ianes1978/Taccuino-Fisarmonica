@@ -54,6 +54,31 @@ class _DesktopScoreState extends State<DesktopScore> {
   bool _ready = false;
   bool _failed = false;
   final _scoreFocus = FocusNode();
+  final _bassText = TextEditingController();
+  final _bassFocus = FocusNode();
+  bool _bassInvalid = false;
+  (int, int)? _inputRange;
+  bool get _bassInput => !_writing && widget.state.bassMode && widget.state.hasBassRange;
+  bool get _bassDraft => _bassInput && _bassText.text.trim().isNotEmpty;
+
+  bool _applyBass({bool finish = false}) {
+    if (!_bassInput) return true;
+    if (_bassDraft) {
+      final codes = parseBassPattern(_bassText.text);
+      if (codes == null || !widget.state.appendBassPattern(codes)) {
+        setState(() => _bassInvalid = true);
+        _bassFocus.requestFocus();
+        return false;
+      }
+    }
+    _bassText.clear();
+    setState(() => _bassInvalid = false);
+    if (finish) {
+      widget.state.finishScoreBassRange();
+      _scoreFocus.requestFocus();
+    }
+    return true;
+  }
   final _sheet = GlobalKey();
   final _text = TextEditingController();
   final _textFocus = FocusNode();
@@ -242,6 +267,21 @@ class _DesktopScoreState extends State<DesktopScore> {
   }
 
   KeyEventResult _sheetKey(FocusNode node, KeyEvent event) {
+    if (_bassInput) {
+      if (event is KeyDownEvent) {
+        if (event.logicalKey == LogicalKeyboardKey.escape) {
+          _bassText.clear();
+          _applyBass(finish: true);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+          _applyBass(finish: true);
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    }
     if (_writing) {
       if (!(event is KeyDownEvent || event is KeyRepeatEvent) ||
           !_textFocus.hasFocus) return KeyEventResult.ignored;
@@ -325,11 +365,11 @@ class _DesktopScoreState extends State<DesktopScore> {
     return (page: 0, rect: const Rect.fromLTWH(.054, .045, .02, .024));
   }
 
-  ({Rect rect, double scale}) _fieldGeometry(double width) {
+  ({Rect rect, double scale}) _fieldGeometry(double width, {({int page, Rect rect})? at}) {
     final columns = width >= 1100 ? 2 : 1;
     final w = (width - 20 - (columns - 1) * 12) / columns;
     final h = w * PdfPageFormat.a4.height / PdfPageFormat.a4.width;
-    final anchor = _anchor();
+    final anchor = at ?? _anchor();
     final r = anchor.rect;
     return (rect: Rect.fromLTWH(10 + (anchor.page % columns) * (w + 12) + r.left * w,
         10 + (anchor.page ~/ columns) * (h + 12) + r.top * h,
@@ -383,6 +423,38 @@ class _DesktopScoreState extends State<DesktopScore> {
         onSubmit: _newLine, onOutside: () => _finish()));
   }
 
+  Widget _bassField(BoxConstraints pane) {
+    final state = widget.state;
+    final group = state.selectedBass;
+    final label = _regions.where((r) => r.bass && r.index == group).firstOrNull;
+    final note = label ?? _regions.where((r) =>
+      !r.bass && r.index == state.bassSelStart).firstOrNull;
+    final at = (page: note?.page ?? 0, rect: note == null
+        ? const Rect.fromLTWH(.054, .05, 0, 0)
+        : Rect.fromLTWH(note.x, note.y + note.h, 0, 0));
+    final position = _fieldGeometry(pane.maxWidth, at: at).rect;
+    final width = math.min(215.0, pane.maxWidth - 8);
+    final sample = state.italian ? 'Do DoM Sol7' : 'C CM G7';
+    return Positioned(
+      left: position.left.clamp(4.0, pane.maxWidth - width - 4).toDouble(),
+      top: (position.top + 6 - (_scroll.hasClients ? _scroll.offset : 0))
+          .clamp(0.0, math.max(0.0, pane.maxHeight - 62)).toDouble(),
+      width: width,
+      child: Material(color: Colors.white, child: TextField(
+        key: const ValueKey('score-bass-input'), controller: _bassText,
+        focusNode: _bassFocus, autofocus: true, maxLines: 1,
+        style: const TextStyle(color: Color(0xff942538), fontSize: 14),
+        cursorColor: const Color(0xffa52537), onEditingComplete: () {},
+        onChanged: (_) => setState(() => _bassInvalid = false),
+        onSubmitted: (_) => _applyBass(finish: true),
+        onTapOutside: (_) { if (_bassDraft) _applyBass(); },
+        decoration: InputDecoration(isDense: true, filled: true, fillColor: Colors.white,
+          hintText: '$sample   ↵', hintStyle: const TextStyle(color: Colors.black54),
+          errorText: _bassInvalid ? '$sample  ·  Cm  ·  C7' : null,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xffa52537)))))));
+  }
+
   void _schedule() {
     final generation = ++_generation;
     _edgeScroll?.cancel();
@@ -430,6 +502,16 @@ class _DesktopScoreState extends State<DesktopScore> {
   @override
   void didUpdateWidget(DesktopScore oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final state = widget.state;
+    final range = _bassInput ? (state.bassSelStart!, state.bassSelEnd!) : null;
+    if (_inputRange != range) {
+      _inputRange = range;
+      _bassText.clear();
+      _bassInvalid = false;
+      if (range != null) WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _bassInput) _bassFocus.requestFocus();
+      });
+    }
     if (widget.revision != oldWidget.revision || widget.title != oldWidget.title) _schedule();
   }
 
@@ -616,6 +698,8 @@ class _DesktopScoreState extends State<DesktopScore> {
 
   @override
   void dispose() {
+    _bassFocus.dispose();
+    _bassText.dispose();
     _edgeScroll?.cancel();
     _hover.dispose();
     _text.dispose();
@@ -633,7 +717,7 @@ class _DesktopScoreState extends State<DesktopScore> {
     final state = widget.state;
     return CallbackShortcuts(bindings: {
       if (!_writing && state.bassMode && state.hasBassRange)
-        const SingleActivator(LogicalKeyboardKey.enter): state.finishScoreBassRange,
+        const SingleActivator(LogicalKeyboardKey.enter): () => _applyBass(finish: true),
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true): state.undo,
       const SingleActivator(LogicalKeyboardKey.keyY, control: true): state.redo,
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): state.redo,
@@ -656,7 +740,7 @@ class _DesktopScoreState extends State<DesktopScore> {
             Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
             IconButton(icon: const Icon(Icons.edit_note), tooltip: _writeLabel,
               onPressed: () => _write()),
-            if (widget.state.hasUnsavedChanges || _draftChanged)
+            if (widget.state.hasUnsavedChanges || _draftChanged || _bassDraft)
               Text(widget.state.tr.unsaved, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette.brass)),
             IconButton(icon: const Icon(Icons.undo),
               tooltip: '${state.tr.undo} (Ctrl+Z)',
@@ -664,10 +748,11 @@ class _DesktopScoreState extends State<DesktopScore> {
             IconButton(icon: const Icon(Icons.redo),
               tooltip: '${state.tr.redo} (Ctrl+Y)',
               onPressed: state.canRedo ? state.redo : null),
-            TextButton.icon(onPressed: widget.state.hasUnsavedChanges || _draftChanged ? () { if (_finish()) widget.onSave(); } : null,
+            TextButton.icon(onPressed: widget.state.hasUnsavedChanges || _draftChanged || _bassDraft
+                ? () { if (_applyBass() && _finish()) widget.onSave(); } : null,
               icon: const Icon(Icons.save_outlined), label: Text(widget.state.tr.save)),
             TextButton(onPressed: !_draftChanged && widget.state.isEmpty && widget.state.loadedName == null
-                ? null : () { if (_finish()) widget.onSaveAs(); }, child: Text(widget.state.tr.menuSaveAs)),
+                ? null : () { if (_applyBass() && _finish()) widget.onSaveAs(); }, child: Text(widget.state.tr.menuSaveAs)),
           ])),
         Expanded(child: Focus(focusNode: _scoreFocus, autofocus: true, onKeyEvent: _sheetKey,
           child: LayoutBuilder(key: _sheet, builder: (context, pane) {
@@ -691,6 +776,7 @@ class _DesktopScoreState extends State<DesktopScore> {
                     mainAxisSpacing: 12, crossAxisSpacing: 12),
                   itemCount: _pages.length, itemBuilder: (_, index) => _page(index)),
                 if (_writing) _inlineField(pane),
+                if (_bassInput && _bassPointer == null) _bassField(pane),
               ])));
           }))),
       ])),

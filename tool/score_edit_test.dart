@@ -11,6 +11,37 @@ import '../lib/services/song_pdf.dart';
 import '../lib/widgets/score_gaps.dart';
 
 void main() {
+  testWidgets('Typing after a bass selection writes the left hand and leaves the melody intact', (tester) async {
+    final state = AppState()..audioOn = false;
+    state.loadSong(SavedSong(name: 'Test', savedAt: '', entries: [Entry.single(60), Entry.single(64)]));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AnimatedBuilder(
+      animation: state, builder: (_, __) => DesktopScore(editor: const SizedBox(),
+        state: state, revision: state.documentRevision, title: 'Test', onSave: () {}, onSaveAs: () {})))));
+    state.beginScoreBassRange(0, 1);
+    await tester.pump();
+    await tester.pump();
+    final field = find.byKey(const ValueKey('score-bass-input'));
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    await tester.enterText(field, 'C XYZ');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(state.bassSeq, isEmpty);
+    expect(field, findsOneWidget);
+    await tester.enterText(field, 'C CM G7');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(field, findsNothing);
+    expect(state.sequence.map((e) => e.midis.single), [60, 64]);
+    expect(state.bassSeq.single.basses, [12, 24, 55]);
+    expect(state.bassSeq.single.anchorSpan, 2);
+    state.undo();
+    expect(state.bassSeq, isEmpty);
+    expect(parseBassPattern('Do DoM Sol7'), [12, 24, 55]);
+    for (var code = 0; code < 72; code++) {
+      expect(parseBassPattern(bassLabel(code, italian: false)), [code]);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
   test('Select a span, enter a bass pattern and resize without crossing another group', () {
     final state = AppState()..audioOn = false;
     state.loadSong(SavedSong(name: 'Test', savedAt: '', entries: [

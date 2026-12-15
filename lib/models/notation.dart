@@ -76,6 +76,21 @@ String bassLabel(int code, {required bool italian}) {
   }
 }
 
+final _bassCodesByLabel = <String, int>{
+  for (final italian in [true, false])
+    for (var code = 0; code < 72; code++) bassLabel(code, italian: italian): code,
+};
+
+List<int>? parseBassPattern(String text) {
+  final codes = <int>[];
+  for (final label in text.trim().split(RegExp(r'\s+'))) {
+    final code = _bassCodesByLabel[label.replaceAll('♯', '#')];
+    if (code == null) return null;
+    codes.add(code);
+  }
+  return codes;
+}
+
 String formatEntry(Entry e, {required bool italian}) {
   if (e.isLineBreak) return '↵';
   if (e.isText) return '«${e.label}»';
