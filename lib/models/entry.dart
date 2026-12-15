@@ -98,6 +98,7 @@ class Entry {
         basses = List.of(codes);
 
   bool get isText => label != null;
+  bool get isLineBreak => label == '';
 
   bool get isBass => basses.isNotEmpty;
 

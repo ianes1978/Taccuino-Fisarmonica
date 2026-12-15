@@ -162,6 +162,13 @@ extension on _ScoreViewState {
 
     for (var i = 0; i < widget.entries.length; i++) {
       final e = widget.entries[i];
+      if (e.isLineBreak) {
+        flushLine();
+        if (i == widget.entries.length - 1 || widget.entries[i + 1].isLineBreak) {
+          out.add(SizedBox(height: _size));
+        }
+        continue;
+      }
       if (e.isText) {
         flushLine();
         out.add(Padding(

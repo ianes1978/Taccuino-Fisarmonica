@@ -77,6 +77,7 @@ String bassLabel(int code, {required bool italian}) {
 }
 
 String formatEntry(Entry e, {required bool italian}) {
+  if (e.isLineBreak) return '↵';
   if (e.isText) return '«${e.label}»';
   if (e.isBass) {
     // Appunto di bassi: solo le etichette del giro (niente durate).
@@ -96,12 +97,16 @@ String formatEntry(Entry e, {required bool italian}) {
 
 /// Riga completa: voci separate da spazio.
 String formatSequence(List<Entry> seq, {required bool italian}) =>
-    seq.map((e) => formatEntry(e, italian: italian)).join(' ');
+    seq.map((e) => e.isLineBreak ? '\n' : formatEntry(e, italian: italian))
+        .join(' ').replaceAll(RegExp(r' *\n *'), '\n');
 
 final _typedNote = RegExp(r'^(do|re|mi|fa|sol|la|si|[a-g])(#?)([0-9])?(?:\(([1-5])(?:-([1-5]))?\))?$', caseSensitive: false);
 
 Entry? parseScoreEntry(String input) {
   var body = input.trim();
+  if (body.startsWith('# ') && body.substring(2).trim().isNotEmpty) {
+    return Entry.text(body.substring(2).trim());
+  }
   final tail = RegExp(r'-+$').firstMatch(body);
   final length = tail?.group(0)?.length ?? 0;
   if (length > kMaxLen) return null;

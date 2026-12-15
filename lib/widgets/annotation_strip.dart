@@ -129,7 +129,7 @@ class _AnnotationStripState extends State<AnnotationStrip> {
         content += 3 + _textW(dashes, mono(size: 16, weight: FontWeight.w700));
       }
     } else if (e.isText) {
-      final w = _textW(e.label ?? '', display(size: 14, weight: FontWeight.w600));
+      final w = _textW(e.isLineBreak ? '↵' : e.label ?? '', display(size: 14, weight: FontWeight.w600));
       content = 14 + 5 + (w > 150 ? 150 : w);
     } else if (e.run) {
       content = _textW('{', mono(size: 17, weight: FontWeight.w700)) +
@@ -701,7 +701,7 @@ class _EntryChipState extends State<_EntryChip> {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 150),
             child: Text(
-              entry.label ?? '',
+              entry.isLineBreak ? '↵' : entry.label ?? '',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: display(

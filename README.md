@@ -72,8 +72,10 @@ anche prima della prima nota o in fondo a una riga.
 
 Il cursore di scrittura appare direttamente nella pagina. Le frecce sinistra
 e destra percorrono il testo e, ai bordi del blocco, passano allo spazio
-adiacente. Le frecce su e giù raggiungono la riga vicina. Invio conferma la
-voce e porta al punto di inserimento successivo. Esc annulla la modifica in corso.
+adiacente. Le frecce su e giù raggiungono la riga vicina. Spazio dopo una voce
+completa continua sulla stessa riga. Invio va a capo anche nel PDF esportato.
+Scrivere `# Ritornello` e premere Invio per creare un titolo di sezione.
+Esc annulla la modifica in corso.
 
 Per la mano sinistra, cliccare il **+ rosso** sotto una nota o trascinarlo fino
 all'ultima voce da accompagnare. Premere i bottoni Stradella per scrivere il

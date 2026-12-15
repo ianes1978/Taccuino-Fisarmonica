@@ -402,7 +402,7 @@ class AppState extends ChangeNotifier {
     writeScoreEntry(Entry.single(midi));
   }
 
-  void writeScoreEntry(Entry entry, {int? replaceIndex, int? insertIndex}) {
+  void writeScoreEntry(Entry entry, {int? replaceIndex, int? insertIndex, bool breakAfter = false}) {
     assert(replaceIndex == null || insertIndex == null);
     // Inserisce SUBITO DOPO la voce bersaglio (default = ultima), così si
     // possono inserire note anche in mezzo. La nuova voce diventa selezionata.
@@ -415,7 +415,13 @@ class AppState extends ChangeNotifier {
       sequence[replaceIndex] = entry;
     }
     selected = insertAt;
-    focusMidi = entry.midis.last;
+    focusMidi = entry.midis.lastOrNull;
+    if (breakAfter && !entry.isText) {
+      sequence.insert(insertAt + 1, Entry.text(''));
+      _bassAnchorsOnInsert(insertAt + 1);
+      selected = insertAt + 1;
+      focusMidi = null;
+    }
     bassMode = false;
     _commit();
   }
@@ -1115,6 +1121,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       final e = sequence[i];
       if (e.isText) {
+        if (e.isLineBreak) continue;
         // Etichetta di sezione: breve pausa, nessun suono.
         await Future.delayed(Duration(milliseconds: _scaledMs(200)));
         continue;

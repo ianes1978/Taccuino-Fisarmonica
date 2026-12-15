@@ -156,8 +156,8 @@ class _DesktopScoreState extends State<DesktopScore> {
       if (state.bassMode) state.toggleBassMode();
       state.selectEntry(index);
     }
-    final value = entry == null ? initial :
-        (entry.label ?? formatEntry(entry, italian: state.italian));
+    final value = entry == null ? initial : entry.isLineBreak ? '' :
+        entry.isText ? '# ${entry.label}' : formatEntry(entry, italian: state.italian);
     final closing = entry == null ? ScoreDelimiterFormatter.pairs[value] : null;
     setState(() {
       _editIndex = index;
@@ -177,25 +177,27 @@ class _DesktopScoreState extends State<DesktopScore> {
     });
   }
 
-  bool _finish({bool discard = false}) {
+  bool _finish({bool discard = false, bool newline = false}) {
     final index = _editIndex;
     if (index == null) return true;
     final state = widget.state;
     final stillAtCursor = index < state.sequence.length
         ? identical(state.sequence[index], _source)
         : _inserting && _source == null && index == state.sequence.length;
-    if (!discard && _draftChanged && stillAtCursor) {
+    if (!discard && (_draftChanged || newline) && stillAtCursor) {
       final entry = parseScoreEntry(_text.text);
-      final title = !_inserting && _source?.isText == true;
-      if (entry == null && !title && _text.text.trim().isNotEmpty) {
+      if (entry == null && _text.text.trim().isNotEmpty) {
         setState(() => _invalid = true);
         _textFocus.requestFocus();
         return false;
       }
-      if (!_inserting && _text.text.trim().isEmpty) {
+      if (newline) {
+        final repeatBreak = !_inserting && _source?.isLineBreak == true && entry == null;
+        state.writeScoreEntry(entry ?? Entry.text(''),
+          insertIndex: repeatBreak ? index + 1 : _inserting ? index : null,
+          replaceIndex: _inserting || repeatBreak ? null : index, breakAfter: true);
+      } else if (!_inserting && _text.text.trim().isEmpty) {
         state.removeScoreEntry(index);
-      } else if (title) {
-        state.editTextEntry(index, _text.text);
       } else if (entry != null && (_inserting ||
           formatEntry(entry, italian: false) != formatEntry(_source!, italian: false))) {
         state.writeScoreEntry(entry, insertIndex: _inserting ? index : null,
@@ -229,6 +231,16 @@ class _DesktopScoreState extends State<DesktopScore> {
     }
   }
 
+  void _newLine() {
+    final state = widget.state;
+    if (_writing) {
+      if (!_finish(newline: true)) return;
+    } else {
+      state.writeScoreEntry(Entry.text(''));
+    }
+    _write(insert: (state.selected ?? -1) + 1);
+  }
+
   KeyEventResult _sheetKey(FocusNode node, KeyEvent event) {
     if (_writing) {
       if (!(event is KeyDownEvent || event is KeyRepeatEvent) ||
@@ -243,6 +255,22 @@ class _DesktopScoreState extends State<DesktopScore> {
           keys.isMetaPressed || !_text.selection.isCollapsed ||
           !_text.value.composing.isCollapsed) return KeyEventResult.ignored;
       final pos = _text.selection.extentOffset;
+      if (_inserting && _text.text.isEmpty &&
+          (key == LogicalKeyboardKey.backspace || key == LogicalKeyboardKey.delete)) {
+        final i = _editIndex! - (key == LogicalKeyboardKey.backspace ? 1 : 0);
+        final state = widget.state;
+        if (i >= 0 && i < state.sequence.length && state.sequence[i].isLineBreak) {
+          _finish(discard: true);
+          state.removeScoreEntry(i);
+          _write(insert: i);
+          return KeyEventResult.handled;
+        }
+      }
+      if (key == LogicalKeyboardKey.space && pos == _text.text.length &&
+          !_text.text.startsWith('#') && parseScoreEntry(_text.text) != null) {
+        _step(1, enter: true);
+        return KeyEventResult.handled;
+      }
       if (key == LogicalKeyboardKey.arrowLeft && pos == 0 ||
           key == LogicalKeyboardKey.arrowRight && pos == _text.text.length) {
         _step(key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
@@ -254,6 +282,15 @@ class _DesktopScoreState extends State<DesktopScore> {
       }
       return KeyEventResult.ignored;
     }
+    if (event is KeyDownEvent && (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      if (widget.state.bassMode && widget.state.hasBassRange) {
+        widget.state.finishScoreBassRange();
+      } else {
+        _newLine();
+      }
+      return KeyEventResult.handled;
+    }
     if (event is KeyDownEvent && (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
         event.logicalKey == LogicalKeyboardKey.arrowRight)) {
       final i = widget.state.targetIndex;
@@ -262,9 +299,9 @@ class _DesktopScoreState extends State<DesktopScore> {
     }
     final char = event.character;
     if (event is! KeyDownEvent || char == null ||
-        !RegExp(r'^[a-glrsm\[{]$', caseSensitive: false).hasMatch(char)) return KeyEventResult.ignored;
+        !RegExp(r'^[a-glrsm#\[{]$', caseSensitive: false).hasMatch(char)) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
-    final bracket = char == '[' || char == '{';
+    final bracket = char == '[' || char == '{' || char == '#';
     if (keys.isMetaPressed || ((!bracket || !keys.isAltPressed) && keys.isControlPressed)) {
       return KeyEventResult.ignored;
     }
@@ -343,7 +380,7 @@ class _DesktopScoreState extends State<DesktopScore> {
       top: r.top - (_scroll.hasClients ? _scroll.offset : 0),
       child: ScoreEntryEditor(controller: _text, focus: _textFocus, size: font,
         invalid: _invalid, onChange: (_) => setState(() => _invalid = false),
-        onSubmit: () => _step(1, enter: true), onOutside: () => _finish()));
+        onSubmit: _newLine, onOutside: () => _finish()));
   }
 
   void _schedule() {
@@ -481,7 +518,7 @@ class _DesktopScoreState extends State<DesktopScore> {
               _scoreFocus.requestFocus();
               _select(hit);
             },
-            onDoubleTap: !hit.bass && state.sequence[hit.index].midis.isNotEmpty
+            onDoubleTap: !hit.bass && !state.sequence[hit.index].isBass
                 ? () {
                     _select(hit);
                     _write(replace: hit.index);

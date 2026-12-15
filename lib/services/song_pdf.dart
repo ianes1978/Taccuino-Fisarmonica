@@ -215,6 +215,12 @@ Future<Uint8List> buildSongPdf({
 
   for (var i = 0; i < entries.length; i++) {
     final e = entries[i];
+    if (e.isLineBreak) {
+      flushLine();
+      final blank = i == entries.length - 1 || entries[i + 1].isLineBreak;
+      body.add(mark(pw.SizedBox(width: 1, height: blank ? 18 : 0.5), i));
+      continue;
+    }
     if (e.isText) {
       flushLine();
       body.add(
