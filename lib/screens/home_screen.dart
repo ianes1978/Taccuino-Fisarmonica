@@ -64,6 +64,8 @@ class HomeScreen extends StatelessWidget {
               ]);
               return wide
                   ? DesktopScore(editor: editor, state: state,
+                      onSave: () => _quickSave(context, state),
+                      onSaveAs: () => _showSaveDialog(context, state),
                       revision: state.documentRevision,
                       title: state.loadedName ?? 'Taccuino Fisarmonica')
                   : editor;
@@ -291,7 +293,7 @@ Future<void> _importJson(BuildContext context, AppState state) async {
 }
 
 void _quickSave(BuildContext context, AppState state) {
-  if (state.isEmpty) {
+  if (state.isEmpty && state.loadedName == null) {
     _toast(context, state.tr.nothingToSave);
     return;
   }
@@ -317,7 +319,7 @@ void _toast(BuildContext context, String msg) {
 }
 
 Future<void> _showSaveDialog(BuildContext context, AppState state) async {
-  if (state.isEmpty) {
+  if (state.isEmpty && state.loadedName == null) {
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
       ..showSnackBar(SnackBar(
@@ -364,6 +366,8 @@ Future<void> _showSaveDialog(BuildContext context, AppState state) async {
   );
   if (name != null && name.trim().isNotEmpty) {
     final overwrite = state.hasSongNamed(name);
+    if (overwrite && (!context.mounted || !await _confirmChoice(context,
+        state.tr.replaceSong, name.trim(), state.tr.cancel, state.tr.save))) return;
     state.saveCurrentAs(name);
     if (context.mounted) {
       ScaffoldMessenger.of(context)
@@ -380,6 +384,16 @@ Future<void> _showSaveDialog(BuildContext context, AppState state) async {
         ));
     }
   }
+}
+
+Future<bool> _confirmChoice(BuildContext context, String title, String detail,
+    String cancel, String confirm) async {
+  return await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+    title: Text(title), content: Text(detail), actions: [
+      TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(cancel)),
+      TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(confirm)),
+    ],
+  )) ?? false;
 }
 
 void _showLoadSheet(BuildContext context, AppState state) {
@@ -448,7 +462,11 @@ void _showLoadSheet(BuildContext context, AppState state) {
                             '${state.tr.entriesCount(s.noteCount)} · ${_fmtDate(s.savedAt)}',
                             style: mono(size: 11, color: Palette.muted),
                           ),
-                          onTap: () {
+                          onTap: () async {
+                            if (state.hasUnsavedChanges && !await _confirmChoice(context,
+                                state.tr.unsaved, state.loadedName ?? state.tr.annotation,
+                                state.tr.cancel, state.tr.discard)) return;
+                            if (!ctx.mounted) return;
                             HapticFeedback.selectionClick();
                             state.loadSong(s);
                             Navigator.pop(ctx);

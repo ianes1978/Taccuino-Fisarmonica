@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
@@ -31,8 +32,10 @@ class DesktopScore extends StatefulWidget {
   final AppState state;
   final int revision;
   final String title;
+  final VoidCallback onSave;
+  final VoidCallback onSaveAs;
   const DesktopScore({super.key, required this.editor, required this.state,
-    required this.revision, required this.title});
+    required this.revision, required this.title, required this.onSave, required this.onSaveAs});
 
   @override
   State<DesktopScore> createState() => _DesktopScoreState();
@@ -183,7 +186,12 @@ class _DesktopScoreState extends State<DesktopScore> {
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
     final width = box.maxWidth;
     final editorWidth = (width * _editorFraction).clamp(470.0, width - 330);
-    return Row(children: [
+    final state = widget.state;
+    return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyZ, control: true): state.undo,
+      const SingleActivator(LogicalKeyboardKey.keyY, control: true): state.redo,
+      const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): state.redo,
+    }, child: Focus(autofocus: true, child: Row(children: [
       SizedBox(width: editorWidth, child: widget.editor),
       MouseRegion(cursor: SystemMouseCursors.resizeColumn,
         child: GestureDetector(
@@ -196,7 +204,24 @@ class _DesktopScoreState extends State<DesktopScore> {
             child: VerticalDivider(width: 12, color: Palette.brassDim)),
         ),
       ),
-      Expanded(child: widget.state.isEmpty
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
+          child: Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(widget.title, style: display(size: 17)),
+            if (widget.state.hasUnsavedChanges)
+              Text(widget.state.tr.unsaved, style: mono(size: 12, color: Palette.brass)),
+            IconButton(icon: const Icon(Icons.undo),
+              tooltip: '${state.tr.undo} (Ctrl+Z)',
+              onPressed: state.canUndo ? state.undo : null),
+            IconButton(icon: const Icon(Icons.redo),
+              tooltip: '${state.tr.redo} (Ctrl+Y)',
+              onPressed: state.canRedo ? state.redo : null),
+            TextButton.icon(onPressed: widget.state.hasUnsavedChanges ? widget.onSave : null,
+              icon: const Icon(Icons.save_outlined), label: Text(widget.state.tr.save)),
+            TextButton(onPressed: widget.state.isEmpty && widget.state.loadedName == null
+                ? null : widget.onSaveAs, child: Text(widget.state.tr.menuSaveAs)),
+          ])),
+        Expanded(child: widget.state.isEmpty
           ? Center(child: Text(widget.state.tr.emptyHint, textAlign: TextAlign.center))
           : _failed ? Center(child: Text(widget.state.tr.pdfExportFailed))
           : _pages.isEmpty ? const Center(child: CircularProgressIndicator())
@@ -208,6 +233,7 @@ class _DesktopScoreState extends State<DesktopScore> {
                 mainAxisSpacing: 12, crossAxisSpacing: 12),
               itemCount: _pages.length,
               itemBuilder: (_, index) => _page(index)))),
-    ]);
+      ])),
+    ])));
   });
 }

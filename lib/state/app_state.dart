@@ -10,6 +10,9 @@ import '../models/entry.dart';
 import '../models/notation.dart';
 import '../models/saved_song.dart';
 
+typedef _EditSnapshot = ({String content, int? note, int? midi, bool bassMode,
+  int? bass, int? bassFocus, int? start, int? end});
+
 class AppState extends ChangeNotifier {
   final Synth _synth = Synth();
 
@@ -38,6 +41,54 @@ class AppState extends ChangeNotifier {
 
   /// Nome della musica attualmente caricata/salvata (null = bozza).
   String? loadedName;
+  bool hasUnsavedChanges = false;
+  static String _content(List<Entry> melody, List<Entry> bass) =>
+      jsonEncode([melody, bass]);
+  String _savedContent = '[[],[]]';
+  String _currentContent = '[[],[]]';
+  final _undo = <_EditSnapshot>[];
+  final _redo = <_EditSnapshot>[];
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+
+  late _EditSnapshot _last = _snapshot();
+  _EditSnapshot _snapshot() => (content: _currentContent, note: selected,
+    midi: focusMidi, bassMode: bassMode, bass: selectedBass, bassFocus: bassFocusIdx,
+    start: bassSelStart, end: bassSelEnd);
+
+  @override
+  void notifyListeners() {
+    _last = _snapshot();
+    super.notifyListeners();
+  }
+
+  void undo() => _restoreEdit(_undo, _redo);
+  void redo() => _restoreEdit(_redo, _undo);
+
+  void _restoreEdit(List<_EditSnapshot> source, List<_EditSnapshot> destination) {
+    if (source.isEmpty) return;
+    stopPlayback();
+    destination.add(_snapshot());
+    final previous = source.removeLast();
+    final tracks = jsonDecode(previous.content) as List;
+    List<Entry> track(int i) => (tracks[i] as List)
+        .map((item) => Entry.fromJson(item as Map<String, dynamic>)).toList();
+    sequence..clear()..addAll(track(0));
+    bassSeq..clear()..addAll(track(1));
+    selected = previous.note;
+    focusMidi = previous.midi;
+    bassMode = previous.bassMode;
+    selectedBass = previous.bass;
+    bassFocusIdx = previous.bassFocus;
+    bassSelStart = previous.start;
+    bassSelEnd = previous.end;
+    _currentContent = previous.content;
+    _commit();
+  }
+
+  void _rememberDocument() {
+    _prefs?.setString('draftSongName', loadedName ?? '');
+  }
 
   /// Indice della voce selezionata; null = "l'ultima".
   int? selected;
@@ -130,6 +181,18 @@ class AppState extends ChangeNotifier {
               .map((e) => SavedSong.fromJson(e as Map<String, dynamic>)));
       } catch (_) {}
     }
+    final current = _content(sequence, bassSeq);
+    final storedName = _prefs?.getString('draftSongName');
+    final matches = songs.where((song) => storedName == null
+        ? current == _content(song.entries, song.bassEntries)
+        : song.name == storedName);
+    if (matches.length == 1) {
+      final saved = matches.single;
+      loadedName = saved.name;
+      _savedContent = _content(saved.entries, saved.bassEntries);
+    }
+    hasUnsavedChanges = current != _savedContent;
+    _currentContent = current;
     notifyListeners();
   }
 
@@ -822,7 +885,6 @@ class AppState extends ChangeNotifier {
     bassSelStart = bassSelEnd = null;
     bassFocusIdx = null;
     focusMidi = null;
-    loadedName = null;
     _commit();
   }
 
@@ -831,7 +893,7 @@ class AppState extends ChangeNotifier {
   /// Salva la sequenza corrente con un nome (sovrascrive se il nome esiste).
   void saveCurrentAs(String name, {String? isoNow}) {
     final trimmed = name.trim();
-    if (trimmed.isEmpty || (sequence.isEmpty && bassSeq.isEmpty)) return;
+    if (trimmed.isEmpty || (loadedName == null && isEmpty)) return;
     final copy = sequence.map((e) => Entry.fromJson(e.toJson())).toList();
     final bassCopy = bassSeq.map((e) => Entry.fromJson(e.toJson())).toList();
     final song = SavedSong(
@@ -848,6 +910,9 @@ class AppState extends ChangeNotifier {
       songs.add(song);
     }
     loadedName = trimmed;
+    _savedContent = _content(copy, bassCopy);
+    hasUnsavedChanges = false;
+    _rememberDocument();
     _persistSongs();
     notifyListeners();
   }
@@ -868,12 +933,22 @@ class AppState extends ChangeNotifier {
     bassFocusIdx = null;
     focusMidi = null;
     loadedName = song.name;
+    _savedContent = _content(sequence, bassSeq);
+    _currentContent = _savedContent;
+    _undo.clear();
+    _redo.clear();
+    _rememberDocument();
     _commit();
   }
 
   void deleteSong(String name) {
     songs.removeWhere((s) => s.name == name);
-    if (loadedName == name) loadedName = null;
+    if (loadedName == name) {
+      loadedName = null;
+      _savedContent = '[[],[]]';
+      hasUnsavedChanges = !isEmpty;
+      _rememberDocument();
+    }
     _persistSongs();
     notifyListeners();
   }
@@ -908,7 +983,10 @@ class AppState extends ChangeNotifier {
         entries: old.entries,
         bassEntries: old.bassEntries,
         savedAt: old.savedAt);
-    if (loadedName == oldName) loadedName = trimmed;
+    if (loadedName == oldName) {
+      loadedName = trimmed;
+      _rememberDocument();
+    }
     _persistSongs();
     notifyListeners();
   }
@@ -1117,6 +1195,14 @@ class AppState extends ChangeNotifier {
   int documentRevision = 0;
 
   void _commit() {
+    final content = _content(sequence, bassSeq);
+    if (content != _currentContent) {
+      _undo.add(_last);
+      if (_undo.length > 100) _undo.removeAt(0);
+      _redo.clear();
+      _currentContent = content;
+    }
+    hasUnsavedChanges = content != _savedContent;
     documentRevision++;
     _persist();
     notifyListeners();

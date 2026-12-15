@@ -25,6 +25,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - run: dart run tool/check_score_regions.dart
+      - run: flutter test tool/score_edit_test.dart
       - run: flutter build windows --release
       - name: Check packaged executable starts
         shell: pwsh

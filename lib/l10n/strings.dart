@@ -27,6 +27,11 @@ class Str {
   final String songNameHint;
   final String cancel;
   final String save;
+  final String unsaved;
+  final String discard;
+  final String undo;
+  final String redo;
+  final String replaceSong;
   final String pdfDialogTitle;
   final String pdfTitleHint;
   final String export;
@@ -102,6 +107,11 @@ class Str {
     required this.songNameHint,
     required this.cancel,
     required this.save,
+    required this.unsaved,
+    required this.discard,
+    required this.undo,
+    required this.redo,
+    required this.replaceSong,
     required this.pdfDialogTitle,
     required this.pdfTitleHint,
     required this.export,
@@ -183,6 +193,11 @@ final Str strIt = Str(
   songNameHint: 'Nome della musica',
   cancel: 'Annulla',
   save: 'Salva',
+  unsaved: 'Modifiche non salvate',
+  discard: 'Scarta modifiche',
+  undo: 'Annulla modifica',
+  redo: 'Ripristina modifica',
+  replaceSong: 'Sostituire il brano esistente?',
   pdfDialogTitle: 'Esporta PDF',
   pdfTitleHint: 'Titolo del PDF',
   export: 'Esporta',
@@ -259,6 +274,11 @@ final Str strEn = Str(
   songNameHint: 'Song name',
   cancel: 'Cancel',
   save: 'Save',
+  unsaved: 'Unsaved changes',
+  discard: 'Discard changes',
+  undo: 'Undo',
+  redo: 'Redo',
+  replaceSong: 'Replace the existing song?',
   pdfDialogTitle: 'Export PDF',
   pdfTitleHint: 'PDF title',
   export: 'Export',
@@ -335,6 +355,11 @@ final Str strPt = Str(
   songNameHint: 'Nome da música',
   cancel: 'Cancelar',
   save: 'Salvar',
+  unsaved: 'Alterações não salvas',
+  discard: 'Descartar alterações',
+  undo: 'Desfazer',
+  redo: 'Refazer',
+  replaceSong: 'Substituir a música existente?',
   pdfDialogTitle: 'Exportar PDF',
   pdfTitleHint: 'Título do PDF',
   export: 'Exportar',
