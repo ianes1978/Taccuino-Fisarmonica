@@ -11,6 +11,34 @@ import '../lib/services/song_pdf.dart';
 import '../lib/widgets/score_gaps.dart';
 
 void main() {
+  test('Select a span, enter a bass pattern and resize without crossing another group', () {
+    final state = AppState()..audioOn = false;
+    state.loadSong(SavedSong(name: 'Test', savedAt: '', entries: [
+      for (int i = 0; i < 7; i++) Entry.single(60 + i)
+    ], bassEntries: [Entry.bass([19], anchorStart: 5)]));
+    state.beginScoreBassRange(3, 1);
+    expect((state.bassSelStart, state.bassSelEnd), (1, 3));
+    expect(state.hasUnsavedChanges, isFalse);
+    state.onBassTap(12);
+    state.onBassTap(24);
+    expect(state.bassSeq.first.basses, [12, 24]);
+    final group = state.bassSeq.first;
+    expect(state.scoreBassRange(3, 6, resizing: group), (1, 4));
+    expect(group.anchorSpan, 3);
+    state.setBassRangeEdge(leftEdge: false, index: 6);
+    expect(group.anchorEnd, 5);
+    state.undo();
+    expect(state.bassSeq.first.anchorEnd, 4);
+    state.redo();
+    state.finishScoreBassRange();
+    expect(state.hasBassRange, isFalse);
+    state.onBassTap(36);
+    expect(state.bassSeq.first.basses, [12, 24]);
+    state.beginScoreBassRange(5, 5);
+    expect(state.selectedBass, 1);
+    state.beginScoreBassRange(0, 6);
+    expect((state.bassSelStart, state.bassSelEnd), (0, 0));
+  });
   test('Insertion caret follows printed rows and skips bass annotations', () {
     ScoreRegion box(int i, double x, double y, {bool bass = false}) =>
         (page: 0, index: i, bass: bass, x: x, y: y, w: .12, h: .03);

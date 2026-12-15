@@ -470,6 +470,35 @@ class AppState extends ChangeNotifier {
     return (lo, hi);
   }
 
+  (int, int) scoreBassRange(int anchor, int pointer, {Entry? resizing, bool leftEdge = false}) {
+    final start = resizing?.anchorStart ?? anchor;
+    final end = resizing == null ? anchor : resizing.anchorEnd - 1;
+    final (lo, hi) = _bassRangeBounds(start, end, resizing);
+    final at = pointer.clamp(lo, hi);
+    if (resizing != null) return leftEdge ? (at.clamp(lo, end), end) : (start, at.clamp(start, hi));
+    return at < anchor ? (at, anchor) : (anchor, at);
+  }
+
+  void beginScoreBassRange(int anchor, int pointer) {
+    if (anchor < 0 || anchor >= sequence.length) return;
+    if (isPlaying) stopPlayback();
+    bassMode = true;
+    final existing = bassSeq.indexWhere((b) => b.anchorStart <= anchor && anchor < b.anchorEnd);
+    if (existing >= 0) {
+      selectBassEntry(existing, playSound: false);
+      return;
+    }
+    selectedBass = bassFocusIdx = null;
+    (bassSelStart, bassSelEnd) = scoreBassRange(anchor, pointer);
+    notifyListeners();
+  }
+
+  void finishScoreBassRange() {
+    bassMode = false;
+    selectedBass = bassFocusIdx = bassSelStart = bassSelEnd = null;
+    notifyListeners();
+  }
+
   /// Tocco su una voce della melodia in modalità bassi: sceglie l'intervallo
   /// a cui ancorare l'appunto. Primo tocco = inizio; secondo tocco su
   /// un'altra voce = estende l'intervallo (senza invadere gli altri appunti);

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
@@ -66,6 +67,76 @@ class _DesktopScoreState extends State<DesktopScore> {
   bool get _writing => _editIndex != null;
   bool get _draftChanged => _writing && _text.text != _original;
   final _hover = ValueNotifier<Object?>(null);
+  int? _bassPointer;
+  int _anchorNote = 0, _lastNote = 0;
+  Entry? _resizeGroup;
+  bool _leftEdge = false;
+  Offset? _dragPosition;
+  Timer? _edgeScroll;
+
+  void _beginBass(PointerDownEvent e, int note, {Entry? resize, bool left = false}) {
+    if (e.buttons != kPrimaryMouseButton || _bassPointer != null || !_finish()) return;
+    _scoreFocus.requestFocus();
+    setState(() {
+      _bassPointer = e.pointer;
+      _anchorNote = _lastNote = note;
+      _resizeGroup = resize;
+      _leftEdge = left;
+      _dragPosition = e.position;
+    });
+    _edgeScroll = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      final sheet = _sheet.currentContext?.findRenderObject() as RenderBox?;
+      if (sheet == null || !_scroll.hasClients || _dragPosition == null) return;
+      final y = sheet.globalToLocal(_dragPosition!).dy;
+      final delta = y < 22 ? -10.0 : y > sheet.size.height - 22 ? 10.0 : 0.0;
+      if (delta == 0) return;
+      final next = (_scroll.offset + delta).clamp(0.0, _scroll.position.maxScrollExtent);
+      if (next != _scroll.offset) {
+        _scroll.jumpTo(next);
+        _trackBass(_dragPosition!);
+      }
+    });
+  }
+
+  void _trackBass(Offset position) {
+    _dragPosition = position;
+    final sheet = _sheet.currentContext?.findRenderObject() as RenderBox?;
+    if (sheet == null || _pages.isEmpty || !_ready) return;
+    final p = sheet.globalToLocal(position);
+    final columns = sheet.size.width >= 1100 ? 2 : 1;
+    final w = (sheet.size.width - 20 - (columns - 1) * 12) / columns;
+    final h = w * PdfPageFormat.a4.height / PdfPageFormat.a4.width;
+    final y = p.dy + (_scroll.hasClients ? _scroll.offset : 0) - 10;
+    final row = (y / (h + 12)).floor().clamp(0, (_pages.length - 1) ~/ columns);
+    final col = ((p.dx - 10) / (w + 12)).floor().clamp(0, columns - 1);
+    final page = (row * columns + col).clamp(0, _pages.length - 1);
+    final x = p.dx - 10 - (page % columns) * (w + 12);
+    final py = y - (page ~/ columns) * (h + 12);
+    var nearest = _lastNote;
+    var best = double.infinity;
+    for (final r in _regions.where((r) => !r.bass && r.page == page)) {
+      if (widget.state.sequence[r.index].midis.isEmpty) continue;
+      final dx = x - x.clamp(r.x * w, (r.x + r.w) * w);
+      final dy = py - (r.y + r.h) * h;
+      final distance = dx * dx + dy * dy;
+      if (distance < best) { best = distance; nearest = r.index; }
+    }
+    if (_lastNote != nearest) setState(() => _lastNote = nearest);
+  }
+
+  void _endBass({bool cancel = false}) {
+    _edgeScroll?.cancel();
+    final state = widget.state;
+    final resize = _resizeGroup;
+    if (!cancel && _ready) {
+      if (resize == null) {
+        state.beginScoreBassRange(_anchorNote, _lastNote);
+      } else if (identical(resize, state.bassTargetEntry)) {
+        state.setBassRangeEdge(leftEdge: _leftEdge, index: _lastNote);
+      }
+    }
+    setState(() { _bassPointer = null; _resizeGroup = null; _dragPosition = null; });
+  }
 
   String get _writeLabel => switch (resolveLanguageCode(widget.state.uiLang)) {
     'it' => 'Scrivi nota o blocco', 'pt' => 'Escrever nota ou bloco', _ => 'Write note or group',
@@ -277,6 +348,9 @@ class _DesktopScoreState extends State<DesktopScore> {
 
   void _schedule() {
     final generation = ++_generation;
+    _edgeScroll?.cancel();
+    _bassPointer = null;
+    _resizeGroup = null;
     _hover.value = null;
     _refresh?.cancel();
     _ready = false;
@@ -389,6 +463,10 @@ class _DesktopScoreState extends State<DesktopScore> {
   Widget _page(int index) => LayoutBuilder(builder: (context, box) {
     final state = widget.state;
     final pageRegions = _regions.where((r) => r.page == index);
+    final pending = _bassPointer == null ? null : state.scoreBassRange(
+        _anchorNote, _lastNote, resizing: _resizeGroup, leftEdge: _leftEdge);
+    final start = pending?.$1 ?? (state.bassMode ? state.bassSelStart : null);
+    final end = pending?.$2 ?? (state.bassMode ? state.bassSelEnd : null);
     return ColoredBox(color: Colors.white, child: Stack(fit: StackFit.expand, children: [
       Image.memory(_pages[index], fit: BoxFit.fill, gaplessPlayback: true),
       if (_ready) for (final hit in pageRegions)
@@ -437,11 +515,71 @@ class _DesktopScoreState extends State<DesktopScore> {
                           borderRadius: BorderRadius.circular(1.5))))
                     : const SizedBox.expand()),
             ))),
+      if (_ready) for (final r in pageRegions.where((r) => !r.bass &&
+          state.sequence[r.index].midis.isNotEmpty))
+        ..._bassLane(r, box, start, end),
+      if (_ready && start != null && end != null) for (final gap in scoreGaps(pageRegions))
+        if (gap.index > start && gap.index <= end && gap.rect.width < .026)
+          Positioned(left: gap.rect.left * box.maxWidth, width: gap.rect.width * box.maxWidth,
+            top: gap.rect.bottom * box.maxHeight - 1, height: 3,
+            child: const IgnorePointer(child: ColoredBox(color: Color(0xffa52537)))),
     ]));
   });
 
+  Iterable<Widget> _bassLane(ScoreRegion r, BoxConstraints box, int? start, int? end) sync* {
+    final state = widget.state;
+    final covered = state.bassSeq.where((b) =>
+        b.anchorStart <= r.index && r.index < b.anchorEnd).firstOrNull;
+    final active = start != null && end != null && start <= r.index && r.index <= end;
+    final x = r.x * box.maxWidth, w = r.w * box.maxWidth;
+    final bottom = (r.y + r.h) * box.maxHeight;
+    final lane = (note: r.index, page: r.page);
+    const red = Color(0xffa52537);
+    final scale = box.maxWidth / PdfPageFormat.a4.width;
+    final height = 4 + ((covered == null ? 6 : 3) * scale).clamp(2.0, 10.0);
+    yield Positioned(left: x, width: w, top: bottom - 3, height: height,
+      child: MouseRegion(cursor: SystemMouseCursors.click,
+        onEnter: (_) => _hover.value = lane,
+        onExit: (_) { if (_hover.value == lane) _hover.value = null; },
+        child: Listener(behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) {
+            if (covered == null) {
+              _beginBass(e, r.index);
+            } else if (e.buttons == kPrimaryMouseButton && _finish()) {
+              _scoreFocus.requestFocus();
+              state.beginScoreBassRange(r.index, r.index);
+            }
+          },
+          child: ValueListenableBuilder<Object?>(valueListenable: _hover,
+            builder: (_, target, __) {
+              final hover = target == lane || target == r;
+              return Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+                if (active || (hover && covered == null))
+                  Align(alignment: Alignment.topCenter, child: Container(
+                    margin: const EdgeInsets.only(top: 2), height: active ? 3 : 1, color: red)),
+                if (hover && !active && covered == null && _bassPointer == null)
+                  Positioned(top: (height - 14) / 2, child: const DecoratedBox(
+                    decoration: BoxDecoration(color: red, shape: BoxShape.circle),
+                    child: Icon(Icons.add, color: Colors.white, size: 14))),
+              ]);
+            }))));
+    final selected = state.selectedBass == null ? null : state.bassTargetEntry;
+    if (!active || selected == null || !state.bassMode) return;
+    for (final left in [true, false]) {
+      if (r.index != (left ? start : end)) continue;
+      yield Positioned(left: (left ? x : x + w) - 6, top: bottom - 5, width: 12, height: 12,
+        child: MouseRegion(cursor: SystemMouseCursors.resizeLeftRight,
+          child: Listener(behavior: HitTestBehavior.opaque,
+            onPointerDown: (e) => _beginBass(e, r.index, resize: selected, left: left),
+            child: Center(child: Container(width: 8, height: 8,
+              decoration: BoxDecoration(color: red, shape: BoxShape.circle,
+                border: Border.all(color: Colors.white)))))));
+    }
+  }
+
   @override
   void dispose() {
+    _edgeScroll?.cancel();
     _hover.dispose();
     _text.dispose();
     _textFocus.dispose();
@@ -457,6 +595,8 @@ class _DesktopScoreState extends State<DesktopScore> {
     final editorWidth = (width * _editorFraction).clamp(470.0, width - 330);
     final state = widget.state;
     return CallbackShortcuts(bindings: {
+      if (!_writing && state.bassMode && state.hasBassRange)
+        const SingleActivator(LogicalKeyboardKey.enter): state.finishScoreBassRange,
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true): state.undo,
       const SingleActivator(LogicalKeyboardKey.keyY, control: true): state.redo,
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): state.redo,
@@ -494,7 +634,11 @@ class _DesktopScoreState extends State<DesktopScore> {
           ])),
         Expanded(child: Focus(focusNode: _scoreFocus, autofocus: true, onKeyEvent: _sheetKey,
           child: LayoutBuilder(key: _sheet, builder: (context, pane) {
-            return AnimatedBuilder(animation: _scroll, builder: (_, __) => Stack(
+            return Listener(
+              onPointerMove: (e) { if (e.pointer == _bassPointer) _trackBass(e.position); },
+              onPointerUp: (e) { if (e.pointer == _bassPointer) _endBass(); },
+              onPointerCancel: (e) { if (e.pointer == _bassPointer) _endBass(cancel: true); },
+              child: AnimatedBuilder(animation: _scroll, builder: (_, __) => Stack(
               fit: StackFit.expand, children: [
                 if (state.isEmpty)
                   GestureDetector(behavior: HitTestBehavior.opaque,
@@ -510,7 +654,7 @@ class _DesktopScoreState extends State<DesktopScore> {
                     mainAxisSpacing: 12, crossAxisSpacing: 12),
                   itemCount: _pages.length, itemBuilder: (_, index) => _page(index)),
                 if (_writing) _inlineField(pane),
-              ]));
+              ])));
           }))),
       ])),
     ])));
