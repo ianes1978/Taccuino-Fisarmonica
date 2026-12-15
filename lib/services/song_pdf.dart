@@ -54,7 +54,7 @@ Future<Uint8List> buildSongPdf({
   );
 
   String giro(Entry a) =>
-      a.basses.map((c) => bassLabel(c, italian: italian)).join(' ');
+      formatBassPattern(a, italian: italian);
 
   // Layout a "sistemi": righe di voci; sotto le voci coperte da un appunto
   // di bassi, il giro in GRASSETTO allineato. La linea di copertura alterna

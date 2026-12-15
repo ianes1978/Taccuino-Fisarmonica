@@ -319,7 +319,9 @@ class AppState extends ChangeNotifier {
         (!entry.run && entry.midis.contains(next))) return;
     final finger = entry.fingers[old];
     final finger2 = entry.fingers2[old];
-    entry.midis[entry.midis.lastIndexOf(old)] = next;
+    final at = entry.midis.lastIndexOf(old);
+    entry.flats.remove(at);
+    entry.midis[at] = next;
     if (!entry.run) entry.midis.sort();
     if (!entry.midis.contains(old)) {
       entry.fingers.remove(old);
@@ -604,11 +606,13 @@ class AppState extends ChangeNotifier {
     appendBassPattern([code]);
   }
 
-  bool appendBassPattern(List<int> codes) {
+  bool appendBassPattern(List<int> codes, {Set<int> flats = const {}}) {
     if (codes.isEmpty || codes.any((c) => c < 0 || c >= 72)) return false;
     final sel = selectedBass;
     if (sel != null && sel >= 0 && sel < bassSeq.length) {
       // Appunto selezionato: il bottone si accoda al giro.
+      final offset = bassSeq[sel].basses.length;
+      bassSeq[sel].flats.addAll(flats.map((i) => i + offset));
       bassSeq[sel].basses.addAll(codes);
       bassFocusIdx = null;
       _commit();
@@ -625,6 +629,8 @@ class AppState extends ChangeNotifier {
     final existing = bassSeq
         .indexWhere((e) => e.anchorStart == start && e.anchorSpan == span);
     if (existing >= 0) {
+      final offset = bassSeq[existing].basses.length;
+      bassSeq[existing].flats.addAll(flats.map((i) => i + offset));
       bassSeq[existing].basses.addAll(codes);
       selectedBass = existing;
     } else {
@@ -636,11 +642,30 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         return false;
       }
-      final e = Entry.bass(List.of(codes), anchorStart: start, anchorSpan: span);
+      final e = Entry.bass(codes, anchorStart: start, anchorSpan: span)..flats = Set.of(flats);
       var at = bassSeq.indexWhere((b) => b.anchorStart > start);
       if (at < 0) at = bassSeq.length;
       bassSeq.insert(at, e);
       selectedBass = at;
+    }
+    bassFocusIdx = null;
+    _commit();
+    return true;
+  }
+
+  bool setScoreBassPattern(List<int> codes, {Set<int> flats = const {}}) {
+    if (!bassMode || !hasBassRange || codes.any((c) => c < 0 || c >= 72)) return false;
+    final i = selectedBass;
+    if (i == null) return codes.isEmpty || appendBassPattern(codes, flats: flats);
+    if (i < 0 || i >= bassSeq.length) return false;
+    final group = bassSeq[i];
+    if (listEquals(codes, group.basses) && setEquals(flats, group.flats)) return true;
+    if (codes.isEmpty) {
+      bassSeq.removeAt(i);
+      selectedBass = null;
+    } else {
+      group.basses = List.of(codes);
+      group.flats = Set.of(flats);
     }
     bassFocusIdx = null;
     _commit();
@@ -859,7 +884,7 @@ class AppState extends ChangeNotifier {
               bassFocusIdx! < e.basses.length)
           ? bassFocusIdx!
           : e.basses.length - 1;
-      e.basses.removeAt(k);
+      e.removeBassAt(k);
       bassFocusIdx = null;
       selectedBass = i;
     } else {
@@ -1237,7 +1262,7 @@ class AppState extends ChangeNotifier {
     // B: [3-5] Do DoM | [8] Sol7
     final bass = bassSeq.map((e) {
       final labels =
-          e.basses.map((c) => bassLabel(c, italian: italian)).join(' ');
+          formatBassPattern(e, italian: italian);
       final a = e.anchorStart + 1;
       final b = e.anchorEnd;
       final pos = a == b ? '[$a]' : '[$a-$b]';

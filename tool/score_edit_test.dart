@@ -34,13 +34,43 @@ void main() {
     expect(state.sequence.map((e) => e.midis.single), [60, 64]);
     expect(state.bassSeq.single.basses, [12, 24, 55]);
     expect(state.bassSeq.single.anchorSpan, 2);
+    state.beginScoreBassRange(0, 1);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, 'C CM G7');
+    await tester.enterText(field, 'C Db G7');
+    tester.widget<TextField>(field).controller!.selection = const TextSelection.collapsed(offset: 4);
+    await tester.pump();
+    await tester.tap(find.text('Dbm'));
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, 'C Dbm G7');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(state.bassSeq.single.basses, [12, 37, 55]);
+    expect(formatBassPattern(state.bassSeq.single, italian: false), 'C Dbm G7');
+    expect(state.bassSeq.single.anchorSpan, 2);
+    state.undo();
+    expect(state.bassSeq.single.basses, [12, 24, 55]);
     state.undo();
     expect(state.bassSeq, isEmpty);
-    expect(parseBassPattern('Do DoM Sol7'), [12, 24, 55]);
+    expect(parseBassPattern('Do DoM Sol7')!.codes, [12, 24, 55]);
     for (var code = 0; code < 72; code++) {
-      expect(parseBassPattern(bassLabel(code, italian: false)), [code]);
+      expect(parseBassPattern(bassLabel(code, italian: false))!.codes, [code]);
     }
     await tester.pumpWidget(const SizedBox());
+  });
+  test('Enharmonic spellings survive save, reload and rendering', () {
+    final parsed = parseBassPattern('Dbm C#m Mi♭7 Fa♯M')!;
+    expect(parsed.codes[0], parsed.codes[1]);
+    final bass = Entry.bass(parsed.codes)..flats = parsed.flats;
+    expect(formatBassPattern(Entry.fromJson(bass.toJson()), italian: false), 'Dbm C#m Eb7 F#M');
+    bass.removeBassAt(1);
+    expect(formatBassPattern(bass, italian: true), 'Rebm Mib7 Fa#M');
+    final run = parseScoreEntry('{D♭4 C#4 E♭4}')!;
+    expect(run.midis, [61, 61, 63]);
+    expect(formatEntry(Entry.fromJson(run.toJson()), italian: false), '{Db4 C#4 Eb4}');
+    expect(formatEntry(parseScoreEntry('[Bb4 Db4]')!, italian: false), '[Db4 Bb4]');
+    expect(bassCompletions('D♭', italian: false), contains('Dbm'));
   });
   test('Select a span, enter a bass pattern and resize without crossing another group', () {
     final state = AppState()..audioOn = false;

@@ -121,9 +121,9 @@ class _AnnotationStripState extends State<AnnotationStrip> {
       content = 15 +
           _textW('⟨', mono(size: 16, weight: FontWeight.w700)) +
           _textW('⟩', mono(size: 16, weight: FontWeight.w700));
-      for (final c in e.basses) {
+      for (var i = 0; i < e.basses.length; i++) {
         content +=
-            4 + _textW(bassLabel(c, italian: italian), mono(size: 13, weight: FontWeight.w700));
+            4 + _textW(entryBassLabel(e, i, italian: italian), mono(size: 13, weight: FontWeight.w700));
       }
       if (dashes.isNotEmpty) {
         content += 3 + _textW(dashes, mono(size: 16, weight: FontWeight.w700));
@@ -134,9 +134,10 @@ class _AnnotationStripState extends State<AnnotationStrip> {
     } else if (e.run) {
       content = _textW('{', mono(size: 17, weight: FontWeight.w700)) +
           _textW('}', mono(size: 17, weight: FontWeight.w700));
-      for (final m in e.midis) {
+      for (var i = 0; i < e.midis.length; i++) {
+        final m = e.midis[i];
         content += 6 +
-            _textW(noteLabel(m, italian: italian),
+            _textW(noteLabel(m, italian: italian, flat: e.flats.contains(i)),
                 mono(size: 13, weight: FontWeight.w700)) +
             _badgeW(e.fingerOf(m), e.finger2Of(m));
       }
@@ -145,15 +146,16 @@ class _AnnotationStripState extends State<AnnotationStrip> {
       }
     } else if (e.midis.length == 1) {
       final m = e.midis.first;
-      content = _textW('${noteLabel(m, italian: italian)}$dashes',
+      content = _textW('${noteLabel(m, italian: italian, flat: e.flats.contains(0))}$dashes',
               mono(size: 16, weight: FontWeight.w700)) +
           _badgeW(e.fingerOf(m), e.finger2Of(m));
     } else {
       // Accordo: colonna larga quanto la nota più larga.
       double col = 0;
-      for (final m in e.midis) {
+      for (var i = 0; i < e.midis.length; i++) {
+        final m = e.midis[i];
         final w = 4 +
-            _textW(noteLabel(m, italian: italian),
+            _textW(noteLabel(m, italian: italian, flat: e.flats.contains(i)),
                 mono(size: 13, weight: FontWeight.w700)) +
             _badgeW(e.fingerOf(m), e.finger2Of(m));
         if (w > col) col = w;
@@ -556,7 +558,7 @@ class _AnnotationStripState extends State<AnnotationStrip> {
                         )
                       : null,
                   child: Text(
-                    bassLabel(entry.basses[k], italian: state.italian),
+                    entryBassLabel(entry, k, italian: state.italian),
                     style: mono(
                         size: 13,
                         weight: FontWeight.w700,
@@ -674,10 +676,10 @@ class _EntryChipState extends State<_EntryChip> {
           Text('⟨',
               style: mono(
                   size: 16, weight: FontWeight.w700, color: Palette.brass)),
-          for (final c in entry.basses)
+          for (var i = 0; i < entry.basses.length; i++)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Text(bassLabel(c, italian: italian),
+              child: Text(entryBassLabel(entry, i, italian: italian),
                   style: mono(size: 13, weight: FontWeight.w700)),
             ),
           Text('⟩',
@@ -735,7 +737,7 @@ class _EntryChipState extends State<_EntryChip> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(noteLabel(entry.midis[k], italian: italian),
+                    Text(noteLabel(entry.midis[k], italian: italian, flat: entry.flats.contains(k)),
                         style: mono(size: 13, weight: FontWeight.w700)),
                     _fingerBadge(entry.fingerOf(entry.midis[k]), entry.finger2Of(entry.midis[k])),
                   ],
@@ -759,7 +761,7 @@ class _EntryChipState extends State<_EntryChip> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${noteLabel(m, italian: italian)}$dashes',
+          Text('${noteLabel(m, italian: italian, flat: entry.flats.contains(0))}$dashes',
               style: mono(size: 16, weight: FontWeight.w700)),
           _fingerBadge(entry.fingerOf(m), entry.finger2Of(m)),
         ],
@@ -790,7 +792,7 @@ class _EntryChipState extends State<_EntryChip> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(noteLabel(m, italian: italian),
+                    Text(noteLabel(m, italian: italian, flat: entry.flats.contains(entry.midis.indexOf(m))),
                         style: mono(
                             size: 13, weight: FontWeight.w700, height: 1.2)),
                     _fingerBadge(entry.fingerOf(m), entry.finger2Of(m)),

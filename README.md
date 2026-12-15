@@ -83,6 +83,12 @@ giro, oppure digitare direttamente nel campo rosso (per esempio `C CM G7`
 o `Do DoM Sol7`) e concludere con Invio. Cliccando sulla sigla dei bassi compaiono le
 maniglie rosse per modificare l'estensione dell'accompagnamento.
 
+Cliccare una sigla di bassi esistente per modificarne il giro da tastiera.
+I suggerimenti riguardano la sigla sotto il cursore: cliccare una proposta
+oppure sceglierla con ↑/↓ e Tab. Invio conferma l'intero giro.
+Bemolli e diesis (ad esempio Db e C#) suonano sullo stesso tasto e mantengono
+la grafia scelta nella musica salvata e nel PDF.
+
 Per distribuire l'app usare `flutter build windows --release` e copiare tutta
 la cartella Release. Il workflow **Windows desktop** raccoglie questa cartella
 in un archivio scaricabile dagli artifact della compilazione.

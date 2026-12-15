@@ -133,9 +133,7 @@ extension on _ScoreViewState {
     return tp.width;
   }
 
-  String _giro(Entry a) => a.basses
-      .map((c) => bassLabel(c, italian: widget.italian))
-      .join(' ');
+  String _giro(Entry a) => formatBassPattern(a, italian: widget.italian);
 
   /// Spezza le voci in righe che stanno nella larghezza disponibile;
   /// le etichette di testo restano sottotitoli di sezione.

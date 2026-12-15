@@ -58,20 +58,46 @@ class _DesktopScoreState extends State<DesktopScore> {
   final _bassFocus = FocusNode();
   bool _bassInvalid = false;
   (int, int)? _inputRange;
+  String _originalBass = '';
+  int _suggestion = 0;
   bool get _bassInput => !_writing && widget.state.bassMode && widget.state.hasBassRange;
-  bool get _bassDraft => _bassInput && _bassText.text.trim().isNotEmpty;
+  bool get _bassDraft => _bassInput && _bassText.text.trim() != _originalBass;
+
+  ({int start, int end, List<String> items}) _bassSuggestions() {
+    final value = _bassText.value;
+    if (!value.selection.isValid || !value.composing.isCollapsed) {
+      return (start: 0, end: 0, items: const <String>[]);
+    }
+    final caret = value.selection.end;
+    var start = value.selection.start, end = caret;
+    while (start > 0 && value.text[start - 1].trim().isNotEmpty) { start--; }
+    while (end < value.text.length && value.text[end].trim().isNotEmpty) { end++; }
+    final items = bassCompletions(value.text.substring(start, caret), italian: widget.state.italian);
+    return (start: start, end: end, items: items);
+  }
+
+  void _completeBass(String label) {
+    final token = _bassSuggestions();
+    final text = _bassText.text;
+    final tail = token.end == text.length ? ' ' : '';
+    _bassText.value = TextEditingValue(text: text.replaceRange(token.start, token.end, label + tail),
+      selection: TextSelection.collapsed(offset: token.start + label.length + 1));
+    setState(() { _bassInvalid = false; _suggestion = 0; });
+    _bassFocus.requestFocus();
+  }
 
   bool _applyBass({bool finish = false}) {
     if (!_bassInput) return true;
     if (_bassDraft) {
-      final codes = parseBassPattern(_bassText.text);
-      if (codes == null || !widget.state.appendBassPattern(codes)) {
+      final parsed = _bassText.text.trim().isEmpty
+          ? (codes: <int>[], flats: <int>{}) : parseBassPattern(_bassText.text);
+      if (parsed == null || !widget.state.setScoreBassPattern(parsed.codes, flats: parsed.flats)) {
         setState(() => _bassInvalid = true);
         _bassFocus.requestFocus();
         return false;
       }
     }
-    _bassText.clear();
+    _originalBass = _bassText.text.trim();
     setState(() => _bassInvalid = false);
     if (finish) {
       widget.state.finishScoreBassRange();
@@ -270,9 +296,21 @@ class _DesktopScoreState extends State<DesktopScore> {
     if (_bassInput) {
       if (event is KeyDownEvent) {
         if (event.logicalKey == LogicalKeyboardKey.escape) {
-          _bassText.clear();
+          _bassText.text = _originalBass;
           _applyBass(finish: true);
           return KeyEventResult.handled;
+        }
+        if (_bassFocus.hasFocus) {
+          final items = _bassSuggestions().items;
+          final key = event.logicalKey;
+          if (items.isNotEmpty && key == LogicalKeyboardKey.tab) {
+            _completeBass(items[_suggestion.clamp(0, items.length - 1)]);
+            return KeyEventResult.handled;
+          }
+          if (items.isNotEmpty && (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp)) {
+            setState(() => _suggestion = (_suggestion + (key == LogicalKeyboardKey.arrowDown ? 1 : -1)) % items.length);
+            return KeyEventResult.handled;
+          }
         }
         if (event.logicalKey == LogicalKeyboardKey.enter ||
             event.logicalKey == LogicalKeyboardKey.numpadEnter) {
@@ -433,26 +471,40 @@ class _DesktopScoreState extends State<DesktopScore> {
         ? const Rect.fromLTWH(.054, .05, 0, 0)
         : Rect.fromLTWH(note.x, note.y + note.h, 0, 0));
     final position = _fieldGeometry(pane.maxWidth, at: at).rect;
-    final width = math.min(215.0, pane.maxWidth - 8);
+    final width = math.min(255.0, pane.maxWidth - 8);
     final sample = state.italian ? 'Do DoM Sol7' : 'C CM G7';
     return Positioned(
       left: position.left.clamp(4.0, pane.maxWidth - width - 4).toDouble(),
       top: (position.top + 6 - (_scroll.hasClients ? _scroll.offset : 0))
-          .clamp(0.0, math.max(0.0, pane.maxHeight - 62)).toDouble(),
+          .clamp(0.0, math.max(0.0, pane.maxHeight - 90)).toDouble(),
       width: width,
-      child: Material(color: Colors.white, child: TextField(
+      child: TextFieldTapRegion(child: Material(color: Colors.white, child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(
         key: const ValueKey('score-bass-input'), controller: _bassText,
         focusNode: _bassFocus, autofocus: true, maxLines: 1,
         style: const TextStyle(color: Color(0xff942538), fontSize: 14),
         cursorColor: const Color(0xffa52537), onEditingComplete: () {},
-        onChanged: (_) => setState(() => _bassInvalid = false),
+        onChanged: (_) => setState(() { _bassInvalid = false; _suggestion = 0; }),
         onSubmitted: (_) => _applyBass(finish: true),
         onTapOutside: (_) { if (_bassDraft) _applyBass(); },
         decoration: InputDecoration(isDense: true, filled: true, fillColor: Colors.white,
           hintText: '$sample   ↵', hintStyle: const TextStyle(color: Colors.black54),
           errorText: _bassInvalid ? '$sample  ·  Cm  ·  C7' : null,
           contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xffa52537)))))));
+          focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xffa52537))))),
+        ValueListenableBuilder<TextEditingValue>(valueListenable: _bassText, builder: (_, __, ___) {
+          final items = _bassSuggestions().items;
+          if (items.isEmpty) return const SizedBox.shrink();
+          return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+            for (var i = 0; i < items.length; i++)
+              InkWell(onTap: () => _completeBass(items[i]), child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                color: i == _suggestion.clamp(0, items.length - 1) ? const Color(0xffffe1dd) : null,
+                child: Text(items[i], style: const TextStyle(color: Color(0xff802135))))),
+          ]));
+        }),
+      ]))));
   }
 
   void _schedule() {
@@ -504,9 +556,13 @@ class _DesktopScoreState extends State<DesktopScore> {
     super.didUpdateWidget(oldWidget);
     final state = widget.state;
     final range = _bassInput ? (state.bassSelStart!, state.bassSelEnd!) : null;
-    if (_inputRange != range) {
+    final saved = range == null || state.selectedBass == null || state.bassTargetEntry == null
+        ? '' : formatBassPattern(state.bassTargetEntry!, italian: state.italian);
+    if (_inputRange != range || (saved != _originalBass && !_bassDraft)) {
       _inputRange = range;
-      _bassText.clear();
+      _originalBass = saved;
+      _bassText.value = TextEditingValue(text: saved, selection: TextSelection.collapsed(offset: saved.length));
+      _suggestion = 0;
       _bassInvalid = false;
       if (range != null) WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _bassInput) _bassFocus.requestFocus();
@@ -526,6 +582,9 @@ class _DesktopScoreState extends State<DesktopScore> {
         state.focusMidi = null;
       }
       state.selectBassEntry(hit.index);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _bassInput) _bassFocus.requestFocus();
+      });
     } else {
       state.selectEntry(hit.index);
     }
@@ -561,7 +620,7 @@ class _DesktopScoreState extends State<DesktopScore> {
         ],
         if (hit.bass && entry.basses.length > 1)
           for (var i = 0; i < entry.basses.length; i++)
-            PopupMenuItem(value: 'bass:$i', child: Text('${i + 1} · ${bassLabel(entry.basses[i], italian: state.italian)}')),
+            PopupMenuItem(value: 'bass:$i', child: Text('${i + 1} · ${entryBassLabel(entry, i, italian: state.italian)}')),
         PopupMenuItem(value: 'delete', child: Text(tr.deleteEntry)),
       ]);
     if (!mounted || action == null || generation != _generation) return;

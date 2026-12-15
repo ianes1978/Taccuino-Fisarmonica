@@ -30,19 +30,23 @@ bool isBlackKey(int midi) {
 }
 
 /// Solo il nome della nota (senza ottava).
-String noteName(int midi, {required bool italian}) =>
-    (italian ? _italian : _english)[pitchClass(midi)];
+const _flatItalian = ['Do','Reb','Re','Mib','Mi','Fa','Solb','Sol','Lab','La','Sib','Si'];
+const _flatEnglish = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+
+String noteName(int midi, {required bool italian, bool flat = false}) =>
+    (flat ? (italian ? _flatItalian : _flatEnglish) : (italian ? _italian : _english))[pitchClass(midi)];
 
 /// Nome + ottava, es. "La4", "Sol#5".
-String noteLabel(int midi, {required bool italian}) =>
-    '${noteName(midi, italian: italian)}${octaveOf(midi)}';
+String noteLabel(int midi, {required bool italian, bool flat = false}) =>
+    '${noteName(midi, italian: italian, flat: flat)}${octaveOf(midi)}';
 
 String _dashes(int len) => '-' * len;
 
 /// Nota con eventuale diteggiatura, es. `La4`, `La4(3)` o — con
 /// sostituzione del dito — `La4(3-1)`.
-String _noteWithFinger(Entry e, int midi, {required bool italian}) {
-  final base = noteLabel(midi, italian: italian);
+String _noteWithFinger(Entry e, int i, {required bool italian}) {
+  final midi = e.midis[i];
+  final base = noteLabel(midi, italian: italian, flat: e.flats.contains(i));
   final f = e.fingerOf(midi);
   if (f == null) return base;
   final f2 = e.finger2Of(midi);
@@ -56,39 +60,72 @@ String _noteWithFinger(Entry e, int midi, {required bool italian}) {
 /// Etichetta di un bottone dei bassi (Stradella).
 /// Codice = tipo*12 + nota. Contrabbasso: nome della TERZA reale in
 /// minuscolo (do); basso: nome (Do); accordi: DoM, Dom, Do7, Dod.
-String bassLabel(int code, {required bool italian}) {
+String bassLabel(int code, {required bool italian, bool flat = false}) {
   if (code < 0) return '_'; // pausa (dati vecchi)
   final pc = code % 12;
   final type = code ~/ 12;
   switch (type) {
     case 0:
-      return noteName((pc + 4) % 12, italian: italian).toLowerCase();
+      return noteName((pc + 4) % 12, italian: italian, flat: flat).toLowerCase();
     case 1:
-      return noteName(pc, italian: italian);
+      return noteName(pc, italian: italian, flat: flat);
     case 2:
-      return '${noteName(pc, italian: italian)}M';
+      return '${noteName(pc, italian: italian, flat: flat)}M';
     case 3:
-      return '${noteName(pc, italian: italian)}m';
+      return '${noteName(pc, italian: italian, flat: flat)}m';
     case 4:
-      return '${noteName(pc, italian: italian)}7';
+      return '${noteName(pc, italian: italian, flat: flat)}7';
     default:
-      return '${noteName(pc, italian: italian)}d';
+      return '${noteName(pc, italian: italian, flat: flat)}d';
   }
 }
 
 final _bassCodesByLabel = <String, int>{
   for (final italian in [true, false])
-    for (var code = 0; code < 72; code++) bassLabel(code, italian: italian): code,
+    for (final flat in [true,false])
+      for (var code = 0; code < 72; code++) bassLabel(code, italian: italian, flat: flat): code,
 };
 
-List<int>? parseBassPattern(String text) {
+String entryBassLabel(Entry entry, int i, {required bool italian}) =>
+    bassLabel(entry.basses[i], italian: italian, flat: entry.flats.contains(i));
+
+String formatBassPattern(Entry entry, {required bool italian}) =>
+    [for (var i = 0; i < entry.basses.length; i++) entryBassLabel(entry, i, italian: italian)].join(' ');
+
+({List<int> codes, Set<int> flats})? parseBassPattern(String text) {
   final codes = <int>[];
+  final flats = <int>{};
   for (final label in text.trim().split(RegExp(r'\s+'))) {
-    final code = _bassCodesByLabel[label.replaceAll('♯', '#')];
+    final spelling = label.replaceAll('♯', '#').replaceAll('♭', 'b');
+    final code = _bassCodesByLabel[spelling];
     if (code == null) return null;
+    if (spelling != bassLabel(code, italian: true) && spelling != bassLabel(code, italian: false)) {
+      flats.add(codes.length);
+    }
     codes.add(code);
   }
-  return codes;
+  return (codes: codes, flats: flats);
+}
+
+List<String> bassCompletions(String prefix, {required bool italian}) {
+  if (prefix.isEmpty) return const [];
+  final query = prefix.replaceAll('♯', '#').replaceAll('♭', 'b');
+  for (final exactCase in [true, false]) {
+    for (final language in [italian, !italian]) {
+      final labels = {for (final flat in [false, true])
+          for (var i = 0; i < 72; i++) bassLabel(i, italian: language, flat: flat)}
+          .where((s) => exactCase ? s.startsWith(query) :
+              s.toLowerCase().startsWith(query.toLowerCase())).toList();
+      if (labels.isEmpty) continue;
+      int rank(String s) => s == query ? 0 : s.contains('#') && !query.contains('#') ? 2 : 1;
+      labels.sort((a, b) {
+        final byRoot = rank(a).compareTo(rank(b));
+        return byRoot == 0 ? a.length.compareTo(b.length) : byRoot;
+      });
+      return labels.take(6).toList();
+    }
+  }
+  return const [];
 }
 
 String formatEntry(Entry e, {required bool italian}) {
@@ -96,16 +133,15 @@ String formatEntry(Entry e, {required bool italian}) {
   if (e.isText) return '«${e.label}»';
   if (e.isBass) {
     // Appunto di bassi: solo le etichette del giro (niente durate).
-    final labels =
-        e.basses.map((c) => bassLabel(c, italian: italian)).toList();
-    return labels.length == 1 ? labels.first : '⟨${labels.join(' ')}⟩';
+    final pattern = formatBassPattern(e, italian: italian);
+    return e.basses.length == 1 ? pattern : '⟨$pattern⟩';
   }
   final tail = _dashes(e.len);
   final inside =
-      e.midis.map((m) => _noteWithFinger(e, m, italian: italian)).join(' ');
+      [for (var i = 0; i < e.midis.length; i++) _noteWithFinger(e, i, italian: italian)].join(' ');
   if (e.run) return '{$inside}$tail';
   if (e.midis.length == 1 && !e.bracketed) {
-    return '${_noteWithFinger(e, e.midis.first, italian: italian)}$tail';
+    return '${_noteWithFinger(e, 0, italian: italian)}$tail';
   }
   return '[$inside]$tail';
 }
@@ -115,7 +151,7 @@ String formatSequence(List<Entry> seq, {required bool italian}) =>
     seq.map((e) => e.isLineBreak ? '\n' : formatEntry(e, italian: italian))
         .join(' ').replaceAll(RegExp(r' *\n *'), '\n');
 
-final _typedNote = RegExp(r'^(do|re|mi|fa|sol|la|si|[a-g])(#?)([0-9])?(?:\(([1-5])(?:-([1-5]))?\))?$', caseSensitive: false);
+final _typedNote = RegExp(r'^(do|re|mi|fa|sol|la|si|[a-g])([#b]?)([0-9])?(?:\(([1-5])(?:-([1-5]))?\))?$', caseSensitive: false);
 
 Entry? parseScoreEntry(String input) {
   var body = input.trim();
@@ -135,17 +171,20 @@ Entry? parseScoreEntry(String input) {
   final tokens = body.split(RegExp(r'\s+'));
   if (!chord && !run && tokens.length != 1) return null;
   final notes = <int>[];
+  final flats = <int>{};
   final fingers = <int, int>{};
   final substitutions = <int, int>{};
   for (final token in tokens) {
-    final match = _typedNote.firstMatch(token);
+    final match = _typedNote.firstMatch(token.replaceAll('♭', 'b').replaceAll('♯', '#'));
     if (match == null) return null;
     final name = '${match[1]}${match[2]}'.toLowerCase();
-    var pc = _english.indexWhere((n) => n.toLowerCase() == name);
-    if (pc < 0) pc = _italian.indexWhere((n) => n.toLowerCase() == name);
+    final flat = match[2]?.toLowerCase() == 'b';
+    var pc = (flat ? _flatEnglish : _english).indexWhere((n) => n.toLowerCase() == name);
+    if (pc < 0) pc = (flat ? _flatItalian : _italian).indexWhere((n) => n.toLowerCase() == name);
     if (pc < 0) return null;
     final midi = 12 * (1 + int.parse(match[3] ?? '4')) + pc;
     if (midi < kLowMidi || midi > kHighMidi || (chord && notes.contains(midi))) return null;
+    if (flat) flats.add(notes.length);
     notes.add(midi);
     final finger = int.tryParse(match[4] ?? '');
     final second = int.tryParse(match[5] ?? '');
@@ -155,6 +194,9 @@ Entry? parseScoreEntry(String input) {
       if (second != null) substitutions[midi] = second;
     }
   }
-  return Entry(midis: notes, len: length, run: run, bracketed: chord,
+  final flatPitches = {for (final i in flats) notes[i]};
+  final entry = Entry(midis: notes, len: length, run: run, bracketed: chord,
       fingers: fingers, fingers2: substitutions);
+  entry.flats = run ? flats : {for (var i = 0; i < notes.length; i++) if (flatPitches.contains(notes[i])) i};
+  return entry;
 }

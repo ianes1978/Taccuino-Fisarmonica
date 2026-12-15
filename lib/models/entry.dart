@@ -32,6 +32,8 @@ class Entry {
   /// tipo*12 + nota (tipo: 0=contrabbasso, 1=basso, 2=Magg, 3=min, 4=7ª,
   /// 5=dim).
   List<int> basses;
+  /// Indici delle note o dei bottoni scritti con il bemolle.
+  Set<int> flats = {};
 
   /// Ancora dell'appunto di bassi: indice della prima voce della melodia
   /// coperta e numero di voci coperte (>= 1).
@@ -109,8 +111,17 @@ class Entry {
 
   /// Rimuove l'ultimo bottone del giro; true se il giro è rimasto vuoto.
   bool removeLastBass() {
-    if (basses.isNotEmpty) basses.removeLast();
+    if (basses.isNotEmpty) removeBassAt(basses.length - 1);
     return basses.isEmpty;
+  }
+
+  void _shiftFlatsAfterRemoval(int index) {
+    flats = {for (final i in flats) if (i != index) i > index ? i - 1 : i};
+  }
+
+  void removeBassAt(int index) {
+    basses.removeAt(index);
+    _shiftFlatsAfterRemoval(index);
   }
 
   void addNote(int midi) {
@@ -118,14 +129,20 @@ class Entry {
       // Abbellimento: accoda in ordine, duplicati ammessi.
       midis.add(midi);
     } else if (!midis.contains(midi)) {
-      midis.add(midi);
-      midis.sort();
+      final next = midis.indexWhere((m) => m > midi);
+      final index = next < 0 ? midis.length : next;
+      midis.insert(index, midi);
+      flats = {for (final i in flats) i >= index ? i + 1 : i};
     }
   }
 
   /// Rimuove una nota (prima occorrenza); ritorna true se la voce è vuota.
   bool removeNote(int midi) {
-    midis.remove(midi);
+    final i = midis.indexOf(midi);
+    if (i >= 0) {
+      midis.removeAt(i);
+      _shiftFlatsAfterRemoval(i);
+    }
     if (!midis.contains(midi)) {
       fingers.remove(midi);
       fingers2.remove(midi);
@@ -136,6 +153,7 @@ class Entry {
   /// Rimuove l'ultima nota (utile per gli abbellimenti); true se vuota.
   bool removeLast() {
     if (midis.isNotEmpty) {
+      flats.remove(midis.length - 1);
       final m = midis.removeLast();
       if (!midis.contains(m)) {
         fingers.remove(m);
@@ -174,6 +192,8 @@ class Entry {
     if (!run) return;
     run = false;
     final unique = midis.toSet().toList()..sort();
+    flats = {for (var i = 0; i < unique.length; i++)
+      if (flats.contains(midis.indexOf(unique[i]))) i};
     midis
       ..clear()
       ..addAll(unique);
@@ -192,6 +212,7 @@ class Entry {
         if (fingers2.isNotEmpty)
           'f2': fingers2.map((k, v) => MapEntry(k.toString(), v)),
         if (run) 'r': true,
+        if (flats.isNotEmpty) 'flats': (flats.toList()..sort()),
         if (bracketed) 'chord': true,
         if (label != null) 't': label,
         if (basses.isNotEmpty) ...{
@@ -221,5 +242,5 @@ class Entry {
               (k, v) => MapEntry(int.parse(k as String), v as int),
             ) ??
             {},
-      );
+      )..flats = ((j['flats'] as List?) ?? const []).whereType<int>().toSet();
 }
