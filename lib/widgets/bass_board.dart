@@ -12,8 +12,10 @@ import '../theme.dart';
 class BassBoard extends StatefulWidget {
   final bool italian;
   final ValueChanged<int> onTap;
+  final bool fitHeight;
 
-  const BassBoard({super.key, required this.italian, required this.onTap});
+  const BassBoard({super.key, required this.italian, required this.onTap,
+    this.fitHeight = false});
 
   @override
   State<BassBoard> createState() => _BassBoardState();
@@ -50,13 +52,17 @@ class _BassBoardState extends State<BassBoard> {
     final totalH = 12 * rowH + 5 * diag;
     return LayoutBuilder(
       builder: (context, constraints) {
+        final scale = widget.fitHeight
+            ? ((constraints.maxHeight - 26) / totalH).clamp(0.58, 1.0)
+            : 1.0;
+        final diameter = btn * scale;
         if (!_didCenter) {
           _didCenter = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!_scroll.hasClients) return;
             // Centra sulla riga del Do.
-            final target = _topOf(_doRow, 1) +
-                btn / 2 -
+            final target = _topOf(_doRow, 1) * scale +
+                diameter / 2 -
                 (constraints.maxHeight - 26) / 2;
             _scroll
                 .jumpTo(target.clamp(0.0, _scroll.position.maxScrollExtent));
@@ -75,16 +81,16 @@ class _BassBoardState extends State<BassBoard> {
                 child: SingleChildScrollView(
                   controller: _scroll,
                   child: SizedBox(
-                    height: totalH,
+                    height: totalH * scale,
                     width: constraints.maxWidth,
                     child: Stack(
                       children: [
                         for (var r = 0; r < kStradellaFifths.length; r++)
                           for (var type = 0; type < 6; type++)
                             Positioned(
-                              left: type * colW + (colW - btn) / 2,
-                              top: _topOf(r, type),
-                              child: _button(kStradellaFifths[r], type),
+                              left: type * colW + (colW - diameter) / 2,
+                              top: _topOf(r, type) * scale,
+                              child: _button(kStradellaFifths[r], type, diameter),
                             ),
                       ],
                     ),
@@ -123,7 +129,7 @@ class _BassBoardState extends State<BassBoard> {
     );
   }
 
-  Widget _button(int pc, int type) {
+  Widget _button(int pc, int type, double diameter) {
     final code = type * 12 + pc;
     final label = bassLabel(code, italian: widget.italian);
     final isBassCol = type == 1;
@@ -141,8 +147,8 @@ class _BassBoardState extends State<BassBoard> {
           widget.onTap(code);
         },
         child: Container(
-          width: btn,
-          height: btn,
+          width: diameter,
+          height: diameter,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,

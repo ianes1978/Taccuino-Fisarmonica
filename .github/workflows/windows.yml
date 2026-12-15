@@ -1,0 +1,32 @@
+name: Windows desktop
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter create --no-pub --platforms=windows --project-name taccuino_fisarmonica --org com.taccuino .
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Taccuino-Fisarmonica-Windows-x64
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error

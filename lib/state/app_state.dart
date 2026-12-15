@@ -1077,7 +1077,10 @@ class AppState extends ChangeNotifier {
     if (audioOn) _synth.play(midi);
   }
 
+  int documentRevision = 0;
+
   void _commit() {
+    documentRevision++;
     _persist();
     notifyListeners();
   }

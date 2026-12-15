@@ -1,9 +1,10 @@
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:file_saver/file_saver.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:printing/printing.dart';
 
 import '../models/entry.dart';
@@ -38,7 +39,15 @@ class ExportService {
       italian: italian,
       language: language,
     );
-    await Printing.sharePdf(bytes: bytes, filename: '${safeName(heading)}.pdf');
+    final filename = '${safeName(heading)}.pdf';
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+      final path = await FilePicker.platform.saveFile(
+        fileName: filename, type: FileType.custom, allowedExtensions: ['pdf'],
+      );
+      if (path != null) await File(path).writeAsBytes(bytes, flush: true);
+      return;
+    }
+    await Printing.sharePdf(bytes: bytes, filename: filename);
   }
 
   // --- JSON ----------------------------------------------------------------

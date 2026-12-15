@@ -36,6 +36,30 @@ salva il lavoro tra un avvio e l'altro.
 
 ## Eseguire in locale
 
+### Windows desktop
+
+Con Flutter stabile e Visual Studio 2022 con il carico di lavoro per lo
+sviluppo desktop C++, eseguire dalla cartella del progetto:
+
+```powershell
+flutter create --no-pub --platforms=windows --project-name taccuino_fisarmonica --org com.taccuino .
+flutter pub get
+flutter run -d windows
+```
+
+Da 900 pixel logici di larghezza la finestra mostra la bottoniera Stradella
+a sinistra, la tastiera della melodia al centro e le pagine del PDF a destra.
+Trascinare il divisore per regolare lo spazio. Per annotare un giro di bassi,
+attivare la modalità bassi, selezionare nella melodia le voci da accompagnare
+e premere i bottoni. Per caricare un JSON, aprire la lista delle musiche dal
+menu, importare il file e selezionare il brano.
+
+Per distribuire l'app usare `flutter build windows --release` e copiare tutta
+la cartella Release. Il workflow **Windows desktop** raccoglie questa cartella
+in un archivio scaricabile dagli artifact della compilazione.
+
+### Android e web
+
 ```bash
 flutter pub get
 flutter run                 # dispositivo/emulatore Android

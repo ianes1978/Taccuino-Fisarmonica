@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +14,7 @@ import '../widgets/control_bar.dart';
 import '../widgets/bass_board.dart';
 import '../widgets/piano_keyboard.dart';
 import '../widgets/score_view.dart';
+import '../widgets/desktop_score.dart';
 
 class HomeScreen extends StatelessWidget {
   final AppState state;
@@ -25,28 +27,46 @@ class HomeScreen extends StatelessWidget {
         child: AnimatedBuilder(
           animation: state,
           builder: (context, _) {
-            return Column(
-              children: [
+            return LayoutBuilder(builder: (context, constraints) {
+              final wide = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows &&
+                  constraints.maxWidth >= 900;
+              final bass = BassBoard(
+                italian: state.italian,
+                fitHeight: wide,
+                onTap: (code) {
+                  if (wide && !state.bassMode) state.toggleBassMode();
+                  state.onBassTap(code);
+                },
+              );
+              final piano = PianoKeyboard(
+                italian: state.italian,
+                onTap: (midi) {
+                  if (wide && state.bassMode) state.toggleBassMode();
+                  state.onKeyTap(midi);
+                },
+                highlightedMidis: state.highlightedMidis,
+                focusMidi: state.keyboardFocusMidi,
+                fingers: state.highlightedFingers,
+                fingers2: state.highlightedFingers2,
+              );
+              final editor = Column(children: [
                 _Header(state: state),
                 AnnotationStrip(state: state),
                 ControlBar(state: state),
-                Expanded(
-                  child: state.bassMode
-                      ? BassBoard(
-                          italian: state.italian,
-                          onTap: state.onBassTap,
-                        )
-                      : PianoKeyboard(
-                          italian: state.italian,
-                          onTap: state.onKeyTap,
-                          highlightedMidis: state.highlightedMidis,
-                          focusMidi: state.keyboardFocusMidi,
-                          fingers: state.highlightedFingers,
-                          fingers2: state.highlightedFingers2,
-                        ),
-                ),
-              ],
-            );
+                Expanded(child: wide
+                    ? Row(children: [
+                        Expanded(flex: 3, child: bass),
+                        const VerticalDivider(width: 1),
+                        Expanded(flex: 2, child: piano),
+                      ])
+                    : state.bassMode ? bass : piano),
+              ]);
+              return wide
+                  ? DesktopScore(editor: editor, state: state,
+                      revision: state.documentRevision,
+                      title: state.loadedName ?? 'Taccuino Fisarmonica')
+                  : editor;
+            });
           },
         ),
       ),
