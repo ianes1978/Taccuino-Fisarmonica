@@ -495,7 +495,9 @@ class AppState extends ChangeNotifier {
       return;
     }
     selectedBass = bassFocusIdx = null;
-    (bassSelStart, bassSelEnd) = scoreBassRange(anchor, pointer);
+    final (start, end) = scoreBassRange(anchor, pointer);
+    bassSelStart = start;
+    bassSelEnd = end;
     notifyListeners();
   }
 
