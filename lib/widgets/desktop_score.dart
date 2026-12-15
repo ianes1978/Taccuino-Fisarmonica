@@ -11,6 +11,7 @@ import '../l10n/strings.dart';
 import '../models/entry.dart';
 import '../models/notation.dart';
 import 'text_prompt.dart';
+import 'score_entry_editor.dart';
 import '../services/song_pdf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -49,6 +50,49 @@ class _DesktopScoreState extends State<DesktopScore> {
   int _generation = 0;
   bool _ready = false;
   bool _failed = false;
+  final _scoreFocus = FocusNode();
+  final _sheet = GlobalKey();
+  Offset? _cursor;
+  bool _writing = false;
+
+  String get _writeLabel => switch (resolveLanguageCode(widget.state.uiLang)) {
+    'it' => 'Scrivi nota o blocco', 'pt' => 'Escrever nota ou bloco', _ => 'Write note or group',
+  };
+
+  Future<void> _write({int? replace, String initial = '', Offset? at}) async {
+    if (_writing) return;
+    final state = widget.state;
+    final box = _sheet.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final location = at ?? _cursor ?? box.localToGlobal(const Offset(16, 18));
+    if (state.isPlaying) state.stopPlayback();
+    final previous = replace == null ? null : state.sequence[replace];
+    _writing = true;
+    try {
+      final entry = await showDialog<Entry>(context: context, barrierColor: Colors.transparent,
+        builder: (_) => ScoreEntryEditor(position: location,
+          initial: previous == null ? initial : formatEntry(previous, italian: state.italian),
+          language: resolveLanguageCode(state.uiLang), cancel: state.tr.cancel));
+      if (!mounted) return;
+      _scoreFocus.requestFocus();
+      if (entry != null) state.writeScoreEntry(entry, replaceIndex: replace);
+    } finally {
+      _writing = false;
+    }
+  }
+
+  KeyEventResult _sheetKey(FocusNode node, KeyEvent event) {
+    final char = event.character;
+    if (event is! KeyDownEvent || char == null ||
+        !RegExp(r'^[A-Ga-gLlRrSsMmFf\[{]$').hasMatch(char)) return KeyEventResult.ignored;
+    final keys = HardwareKeyboard.instance;
+    final bracket = char == '[' || char == '{';
+    if (keys.isMetaPressed || ((!bracket || !keys.isAltPressed) && keys.isControlPressed)) {
+      return KeyEventResult.ignored;
+    }
+    _write(initial: char);
+    return KeyEventResult.handled;
+  }
 
   void _schedule() {
     final generation = ++_generation;
@@ -127,6 +171,7 @@ class _DesktopScoreState extends State<DesktopScore> {
       items: [
         if (entry.isText) PopupMenuItem(value: 'text', child: Text(tr.editText)),
         if (entry.midis.isNotEmpty) ...[
+          PopupMenuItem(value: 'write', child: Text(_writeLabel)),
           for (final note in entry.midis.toSet())
             if (entry.midis.length > 1) CheckedPopupMenuItem(value: 'focus:$note',
               checked: midi == note, child: Text(noteLabel(note, italian: state.italian))),
@@ -144,6 +189,7 @@ class _DesktopScoreState extends State<DesktopScore> {
         PopupMenuItem(value: 'delete', child: Text(tr.deleteEntry)),
       ]);
     if (!mounted || action == null || generation != _generation) return;
+    if (action == 'write') await _write(replace: hit.index, at: position);
     if (action.startsWith('pitch:')) state.transposeFocusedNote(int.parse(action.substring(6)));
     if (action.startsWith('focus:')) state.focusNoteInEntry(hit.index, int.parse(action.substring(6)));
     if (action.startsWith('bass:')) state.focusBassInEntry(hit.index, int.parse(action.substring(5)));
@@ -166,7 +212,17 @@ class _DesktopScoreState extends State<DesktopScore> {
           width: hit.w * box.maxWidth, height: hit.h * box.maxHeight,
           child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => _select(hit),
+            onTapDown: (event) => _cursor = event.globalPosition,
+            onTap: () {
+              _scoreFocus.requestFocus();
+              _select(hit);
+            },
+            onDoubleTap: !hit.bass && state.sequence[hit.index].midis.isNotEmpty
+                ? () {
+                    _select(hit);
+                    _write(replace: hit.index, at: _cursor);
+                  } : null,
+            onDoubleTapDown: (event) => _cursor = event.globalPosition,
             onSecondaryTapUp: (e) => _edit(hit, e.globalPosition),
             onLongPressStart: (e) => _edit(hit, e.globalPosition),
             child: ColoredBox(color: (hit.bass == state.bassMode &&
@@ -178,6 +234,7 @@ class _DesktopScoreState extends State<DesktopScore> {
 
   @override
   void dispose() {
+    _scoreFocus.dispose();
     _refresh?.cancel();
     super.dispose();
   }
@@ -208,6 +265,8 @@ class _DesktopScoreState extends State<DesktopScore> {
         Padding(padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
           child: Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(widget.title, style: display(size: 17)),
+            IconButton(icon: const Icon(Icons.edit_note), tooltip: _writeLabel,
+              onPressed: () => _write()),
             if (widget.state.hasUnsavedChanges)
               Text(widget.state.tr.unsaved, style: mono(size: 12, color: Palette.brass)),
             IconButton(icon: const Icon(Icons.undo),
@@ -221,8 +280,14 @@ class _DesktopScoreState extends State<DesktopScore> {
             TextButton(onPressed: widget.state.isEmpty && widget.state.loadedName == null
                 ? null : widget.onSaveAs, child: Text(widget.state.tr.menuSaveAs)),
           ])),
-        Expanded(child: widget.state.isEmpty
-          ? Center(child: Text(widget.state.tr.emptyHint, textAlign: TextAlign.center))
+        Expanded(child: Focus(focusNode: _scoreFocus, autofocus: true, onKeyEvent: _sheetKey,
+          child: GestureDetector(key: _sheet, behavior: HitTestBehavior.opaque,
+            onTapUp: (event) {
+              _cursor = event.globalPosition;
+              _scoreFocus.requestFocus();
+              _write(at: _cursor);
+            }, child: widget.state.isEmpty
+          ? Center(child: Text(_writeLabel, textAlign: TextAlign.center))
           : _failed ? Center(child: Text(widget.state.tr.pdfExportFailed))
           : _pages.isEmpty ? const Center(child: CircularProgressIndicator())
           : LayoutBuilder(builder: (context, pane) => GridView.builder(
@@ -232,7 +297,7 @@ class _DesktopScoreState extends State<DesktopScore> {
                 childAspectRatio: PdfPageFormat.a4.width / PdfPageFormat.a4.height,
                 mainAxisSpacing: 12, crossAxisSpacing: 12),
               itemCount: _pages.length,
-              itemBuilder: (_, index) => _page(index)))),
+              itemBuilder: (_, index) => _page(index)))))),
       ])),
     ])));
   });

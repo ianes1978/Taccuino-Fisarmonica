@@ -88,7 +88,7 @@ String formatEntry(Entry e, {required bool italian}) {
   final inside =
       e.midis.map((m) => _noteWithFinger(e, m, italian: italian)).join(' ');
   if (e.run) return '{$inside}$tail';
-  if (e.midis.length == 1) {
+  if (e.midis.length == 1 && !e.bracketed) {
     return '${_noteWithFinger(e, e.midis.first, italian: italian)}$tail';
   }
   return '[$inside]$tail';
@@ -97,3 +97,44 @@ String formatEntry(Entry e, {required bool italian}) {
 /// Riga completa: voci separate da spazio.
 String formatSequence(List<Entry> seq, {required bool italian}) =>
     seq.map((e) => formatEntry(e, italian: italian)).join(' ');
+
+final _typedNote = RegExp(r'^(do|re|mi|fa|sol|la|si|[a-g])(#?)([0-9])?(?:\(([1-5])(?:-([1-5]))?\))?$', caseSensitive: false);
+
+Entry? parseScoreEntry(String input) {
+  var body = input.trim();
+  final tail = RegExp(r'-+$').firstMatch(body);
+  final length = tail?.group(0)?.length ?? 0;
+  if (length > kMaxLen) return null;
+  if (tail != null) body = body.substring(0, tail.start).trimRight();
+  final chord = body.startsWith('[');
+  final run = body.startsWith('{');
+  if (chord || run) {
+    if (!body.endsWith(chord ? ']' : '}')) return null;
+    body = body.substring(1, body.length - 1).trim();
+  }
+  final tokens = body.split(RegExp(r'\s+'));
+  if (!chord && !run && tokens.length != 1) return null;
+  final notes = <int>[];
+  final fingers = <int, int>{};
+  final substitutions = <int, int>{};
+  for (final token in tokens) {
+    final match = _typedNote.firstMatch(token);
+    if (match == null) return null;
+    final name = '${match[1]}${match[2]}'.toLowerCase();
+    var pc = _english.indexWhere((n) => n.toLowerCase() == name);
+    if (pc < 0) pc = _italian.indexWhere((n) => n.toLowerCase() == name);
+    if (pc < 0) return null;
+    final midi = 12 * (1 + int.parse(match[3] ?? '4')) + pc;
+    if (midi < kLowMidi || midi > kHighMidi || (chord && notes.contains(midi))) return null;
+    notes.add(midi);
+    final finger = int.tryParse(match[4] ?? '');
+    final second = int.tryParse(match[5] ?? '');
+    if (finger != null) {
+      if (fingers.containsKey(midi) && (fingers[midi] != finger || substitutions[midi] != second)) return null;
+      fingers[midi] = finger;
+      if (second != null) substitutions[midi] = second;
+    }
+  }
+  return Entry(midis: notes, len: length, run: run, bracketed: chord,
+      fingers: fingers, fingers2: substitutions);
+}

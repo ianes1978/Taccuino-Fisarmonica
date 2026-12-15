@@ -23,6 +23,7 @@ class Entry {
 
   /// true = abbellimento (passaggio veloce orizzontale).
   bool run;
+  bool bracketed = false;
 
   /// Etichetta di testo (voce senza note): sottotitolo di sezione.
   String? label;
@@ -43,6 +44,7 @@ class Entry {
     Map<int, int>? fingers,
     Map<int, int>? fingers2,
     this.run = false,
+    this.bracketed = false,
     this.label,
     List<int>? basses,
     this.anchorStart = 0,
@@ -179,6 +181,7 @@ class Entry {
   /// Converte in abbellimento (l'ordine attuale diventa l'ordine di esecuzione).
   void toRun() {
     run = true;
+    bracketed = false;
   }
 
   Map<String, dynamic> toJson() => {
@@ -188,6 +191,7 @@ class Entry {
         if (fingers2.isNotEmpty)
           'f2': fingers2.map((k, v) => MapEntry(k.toString(), v)),
         if (run) 'r': true,
+        if (bracketed) 'chord': true,
         if (label != null) 't': label,
         if (basses.isNotEmpty) ...{
           'b': basses,
@@ -202,6 +206,7 @@ class Entry {
             .toList(),
         len: (j['l'] as int?) ?? 0,
         run: j['r'] == true,
+        bracketed: j['chord'] == true,
         label: j['t'] as String?,
         basses:
             ((j['b'] as List?) ?? const []).map((e) => e as int).toList(),

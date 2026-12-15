@@ -60,6 +60,12 @@ Sopra lo spartito, **Annulla** e **Ripristina** corrispondono a Ctrl+Z e
 Ctrl+Y. **Salva** aggiorna il brano nella lista, **Salva con nome** permette
 di conservarne una variante. La bozza di lavoro viene recuperata al riavvio.
 
+Per scrivere, cliccare sul foglio o selezionare una voce e iniziare a digitare.
+La nuova voce si inserisce dopo quella selezionata. Con `[` si apre un accordo,
+con `{` un abbellimento. Separare le note con spazi e confermare con Invio.
+Ad esempio `[C E G]`, `{C D C}` oppure `C5(3)--`. L'ottava predefinita è 4.
+Un doppio clic riapre la voce per aggiungere la diteggiatura o correggere le note.
+
 Per distribuire l'app usare `flutter build windows --release` e copiare tutta
 la cartella Release. Il workflow **Windows desktop** raccoglie questa cartella
 in un archivio scaricabile dagli artifact della compilazione.

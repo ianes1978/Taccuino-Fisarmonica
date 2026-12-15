@@ -1,9 +1,41 @@
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/models/entry.dart';
+import '../lib/models/notation.dart';
+import '../lib/widgets/score_entry_editor.dart';
+import 'package:flutter/services.dart';
 import '../lib/models/saved_song.dart';
 import '../lib/state/app_state.dart';
 
 void main() {
+  test('Keyboard notation preserves grouping, repeated notes and optional fingers', () {
+    final state = AppState()..audioOn = false;
+    expect(state.italian, isFalse);
+    final chord = parseScoreEntry('[C E G]')!;
+    expect(chord.midis, [60, 64, 67]);
+    state.writeScoreEntry(chord);
+    state.saveCurrentAs('Chord');
+    state.writeScoreEntry(parseScoreEntry('[C(1) E G(5-4)]--')!, replaceIndex: 0);
+    expect(state.sequence.length, 1);
+    expect(state.highlightedFingers2[67], 4);
+    state.undo();
+    expect(state.hasUnsavedChanges, isFalse);
+    expect(state.sequence.single.fingers, isEmpty);
+    state.writeScoreEntry(parseScoreEntry('{D C D}')!);
+    expect(state.sequence.last.midis, [62, 60, 62]);
+    final single = Entry.fromJson(parseScoreEntry('[C]')!.toJson());
+    expect(formatEntry(single, italian: false), '[C4]');
+    for (final invalid in ['[C E', '[]', 'C(7)', 'C8', '{D E]', 'C D']) {
+      expect(parseScoreEntry(invalid), isNull);
+    }
+  });
+
+  test('Opening and typing over a paired bracket leaves the caret inside then outside', () {
+    final formatter = ScoreDelimiterFormatter();
+    TextEditingValue at(String s, int offset) => TextEditingValue(text: s,
+        selection: TextSelection.collapsed(offset: offset));
+    expect(formatter.formatEditUpdate(at('', 0), at('[', 1)), at('[]', 1));
+    expect(formatter.formatEditUpdate(at('[C]', 2), at('[C]]', 3)), at('[C]', 3));
+  });
   test('Edit, undo, redo and save a separate song with both hands', () {
     final state = AppState()..audioOn = false;
     final original = SavedSong(name: 'Original', savedAt: '', entries: [Entry.single(60)],

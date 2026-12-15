@@ -101,7 +101,7 @@ class AppState extends ChangeNotifier {
   /// Modalità abbellimento: i tasti si accodano in orizzontale (in ordine).
   bool runMode = false;
 
-  bool italian = true;
+  bool italian = false;
   bool audioOn = true;
 
   /// Lingua dell'interfaccia: 'system' | 'it' | 'en' | 'pt'.
@@ -143,7 +143,7 @@ class AppState extends ChangeNotifier {
   Future<void> load() async {
     await _synth.init();
     _prefs = await SharedPreferences.getInstance();
-    italian = _prefs?.getBool('italian') ?? true;
+    italian = _prefs?.getBool('italianNoteNames') ?? false;
     audioOn = _prefs?.getBool('audioOn') ?? true;
     ornamentSpeed = (_prefs?.getInt('ornamentSpeed') ?? 3).clamp(1, 5);
     uiLang = _prefs?.getString('uiLang') ?? 'system';
@@ -206,7 +206,6 @@ class AppState extends ChangeNotifier {
     _prefs?.setString('sequence', raw);
     _prefs?.setString(
         'bassSequence', jsonEncode(bassSeq.map((e) => e.toJson()).toList()));
-    _prefs?.setBool('italian', italian);
     _prefs?.setBool('audioOn', audioOn);
     _prefs?.setInt('ornamentSpeed', ornamentSpeed);
     _prefs?.setString('uiLang', uiLang);
@@ -400,14 +399,23 @@ class AppState extends ChangeNotifier {
   }
 
   void _appendNote(int midi) {
+    writeScoreEntry(Entry.single(midi));
+  }
+
+  void writeScoreEntry(Entry entry, {int? replaceIndex}) {
     // Inserisce SUBITO DOPO la voce bersaglio (default = ultima), così si
     // possono inserire note anche in mezzo. La nuova voce diventa selezionata.
     final i = targetIndex;
-    final insertAt = i == null ? 0 : i + 1;
-    sequence.insert(insertAt, Entry.single(midi));
-    _bassAnchorsOnInsert(insertAt);
+    final insertAt = replaceIndex ?? (i == null ? 0 : i + 1);
+    if (replaceIndex == null) {
+      sequence.insert(insertAt, entry);
+      _bassAnchorsOnInsert(insertAt);
+    } else {
+      sequence[replaceIndex] = entry;
+    }
     selected = insertAt;
-    focusMidi = midi;
+    focusMidi = entry.midis.last;
+    bassMode = false;
     _commit();
   }
 
@@ -1158,6 +1166,7 @@ class AppState extends ChangeNotifier {
 
   void toggleNames() {
     italian = !italian;
+    _prefs?.setBool('italianNoteNames', italian);
     _commit();
   }
 
