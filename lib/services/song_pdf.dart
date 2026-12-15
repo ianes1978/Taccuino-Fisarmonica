@@ -7,13 +7,39 @@ import '../models/entry.dart';
 import '../models/notation.dart';
 import 'song_pdf_key_maps.dart';
 
+/// Posizione effettiva sulla pagina PDF, in frazioni della pagina dall'alto.
+typedef ScoreRegion = ({
+  int page, int index, bool bass, double x, double y, double w, double h,
+});
+
+class _ScoreMark extends pw.Annotation {
+  _ScoreMark(pw.Widget child, this.index, this.bass, this.regions)
+      : super(child: child);
+  final int index;
+  final bool bass;
+  final List<ScoreRegion> regions;
+
+  @override
+  void paint(pw.Context context) {
+    super.paint(context);
+    final rect = context.localToGlobal(box!);
+    final page = PdfPageFormat.a4;
+    regions.add((page: context.pageNumber - 1, index: index, bass: bass,
+      x: rect.x / page.width, y: 1 - (rect.y + rect.height) / page.height,
+      w: rect.width / page.width, h: rect.height / page.height));
+  }
+}
+
 Future<Uint8List> buildSongPdf({
   required List<Entry> entries,
   required List<Entry> bassEntries,
   required String heading,
   required bool italian,
   required String language,
+  List<ScoreRegion>? regions,
 }) {
+  pw.Widget mark(pw.Widget child, int index, {bool bass = false}) =>
+      regions == null ? child : _ScoreMark(child, index, bass, regions);
   final doc = pw.Document();
   final mono = pw.Font.courier();
   final monoBold = pw.Font.courierBold();
@@ -135,14 +161,14 @@ Future<Uint8List> buildSongPdf({
           pw.Positioned(
             left: labelLeft,
             top: top,
-            child: pw.SizedBox(
+            child: mark(pw.SizedBox(
               width: width,
               child: pw.Text(
                 rows.join('\n'),
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(font: monoBold, fontSize: bassFs),
               ),
-            ),
+            ), bassEntries.indexOf(a), bass: true),
           ),
         );
       }
@@ -153,7 +179,7 @@ Future<Uint8List> buildSongPdf({
         for (var k = 0; k < line.length; k++)
           pw.Padding(
             padding: pw.EdgeInsets.only(right: k == line.length - 1 ? 0 : gap),
-            child: pw.SizedBox(width: line[k].$3, child: token(line[k].$2)),
+            child: mark(pw.SizedBox(width: line[k].$3, child: token(line[k].$2)), line[k].$1),
           ),
       ],
     );
@@ -197,10 +223,10 @@ Future<Uint8List> buildSongPdf({
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Text(
+              mark(pw.Text(
                 e.label ?? '',
                 style: pw.TextStyle(font: monoBold, fontSize: 14),
-              ),
+              ), i),
               pw.SizedBox(height: 2),
               pw.Container(height: 1, width: 110, color: PdfColors.grey700),
             ],

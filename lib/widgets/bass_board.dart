@@ -13,9 +13,10 @@ class BassBoard extends StatefulWidget {
   final bool italian;
   final ValueChanged<int> onTap;
   final bool fitHeight;
+  final Set<int> highlighted;
 
   const BassBoard({super.key, required this.italian, required this.onTap,
-    this.fitHeight = false});
+    this.fitHeight = false, this.highlighted = const {}});
 
   @override
   State<BassBoard> createState() => _BassBoardState();
@@ -34,6 +35,24 @@ class _BassBoardState extends State<BassBoard> {
 
   final ScrollController _scroll = ScrollController();
   bool _didCenter = false;
+
+  @override
+  void didUpdateWidget(BassBoard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final code = widget.highlighted.firstOrNull;
+    if (code == null || oldWidget.highlighted.contains(code)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      final view = _scroll.position.viewportDimension;
+      final scale = widget.fitHeight ? (view / (12 * rowH + 5 * diag)).clamp(.58, 1.0) : 1.0;
+      final row = kStradellaFifths.indexOf(code % 12);
+      final top = _topOf(row, code ~/ 12) * scale;
+      if (top < _scroll.offset || top + btn * scale > _scroll.offset + view) {
+        _scroll.jumpTo((top - view / 2 + btn * scale / 2)
+            .clamp(0.0, _scroll.position.maxScrollExtent));
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -139,6 +158,7 @@ class _BassBoardState extends State<BassBoard> {
     final isRefBass = isBassCol && (pc == 4 || pc == 8);
     return Semantics(
       button: true,
+      selected: widget.highlighted.contains(code),
       label: label,
       child: InkWell(
         customBorder: const CircleBorder(),
@@ -155,7 +175,9 @@ class _BassBoardState extends State<BassBoard> {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: isBassCol
+              colors: widget.highlighted.contains(code)
+                  ? const [Palette.brass, Palette.brassDeep]
+                  : isBassCol
                   ? const [Color(0xFF4A3D28), Palette.blackMid, Palette.blackBot]
                   : const [
                       Palette.blackTop,
@@ -188,7 +210,8 @@ class _BassBoardState extends State<BassBoard> {
                     style: mono(
                       size: isBassCol ? 13 : 11,
                       weight: isBassCol ? FontWeight.w800 : FontWeight.w700,
-                      color: isBassCol ? Palette.brass : Palette.ivory,
+                      color: widget.highlighted.contains(code)
+                          ? Palette.bg : (isBassCol ? Palette.brass : Palette.ivory),
                     ),
                   ),
                 ),

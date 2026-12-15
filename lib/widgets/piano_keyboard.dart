@@ -73,6 +73,25 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
 
   double get _totalHeight => _whiteMidis.length * whiteH;
 
+  @override
+  void didUpdateWidget(PianoKeyboard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final midi = widget.focusMidi ?? widget.highlightedMidis.firstOrNull;
+    if (midi == null || (oldWidget.focusMidi == widget.focusMidi &&
+        oldWidget.highlightedMidis.contains(midi))) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      final row = _whiteMidis.indexWhere((key) => key >= midi);
+      if (row < 0) return;
+      final top = (row - (isBlackKey(midi) ? 0.5 : 0)) * whiteH;
+      final view = _scroll.position.viewportDimension;
+      if (top < _scroll.offset || top + whiteH > _scroll.offset + view) {
+        _scroll.jumpTo((top - view / 2 + whiteH / 2)
+            .clamp(0.0, _scroll.position.maxScrollExtent));
+      }
+    });
+  }
+
   void _handleTap(int midi) {
     widget.onTap(midi);
     final reduceMotion = MediaQuery.of(context).disableAnimations;

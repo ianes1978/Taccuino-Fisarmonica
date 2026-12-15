@@ -233,6 +233,43 @@ class AppState extends ChangeNotifier {
   /// Note da evidenziare sui tasti.
   Set<int> get highlightedMidis => _activeEntry?.midis.toSet() ?? const {};
 
+  Set<int> get highlightedBassCodes {
+    if (!isPlaying && bassMode && selectedBass != null && bassTargetEntry != null) {
+      final group = bassTargetEntry!;
+      final focus = bassFocusIdx;
+      if (focus != null && focus >= 0 && focus < group.basses.length) {
+        return {group.basses[focus]};
+      }
+      return group.basses.toSet();
+    }
+    final i = isPlaying ? playingIndex : selected;
+    if (i == null) return const {};
+    return {for (final group in bassSeq)
+      if (i >= group.anchorStart && i < group.anchorEnd) ...group.basses};
+  }
+
+  void transposeFocusedNote(int delta) {
+    final entry = targetEntry;
+    final old = effectiveFocusMidi;
+    if (entry == null || old == null) return;
+    final next = old + delta;
+    if (next < kLowMidi || next > kHighMidi ||
+        (!entry.run && entry.midis.contains(next))) return;
+    final finger = entry.fingers[old];
+    final finger2 = entry.fingers2[old];
+    entry.midis[entry.midis.lastIndexOf(old)] = next;
+    if (!entry.run) entry.midis.sort();
+    if (!entry.midis.contains(old)) {
+      entry.fingers.remove(old);
+      entry.fingers2.remove(old);
+    }
+    if (finger != null) entry.fingers.putIfAbsent(next, () => finger);
+    if (finger2 != null) entry.fingers2.putIfAbsent(next, () => finger2);
+    focusMidi = next;
+    _playIfOn(next);
+    _commit();
+  }
+
   /// Diteggiatura da riportare sui tasti evidenziati.
   Map<int, int> get highlightedFingers => _activeEntry?.fingers ?? const {};
 

@@ -33,6 +33,7 @@ class HomeScreen extends StatelessWidget {
               final bass = BassBoard(
                 italian: state.italian,
                 fitHeight: wide,
+                highlighted: wide ? state.highlightedBassCodes : const {},
                 onTap: (code) {
                   if (wide && !state.bassMode) state.toggleBassMode();
                   state.onBassTap(code);

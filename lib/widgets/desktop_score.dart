@@ -8,6 +8,8 @@ import 'package:printing/printing.dart';
 
 import '../l10n/strings.dart';
 import '../models/entry.dart';
+import '../models/notation.dart';
+import 'text_prompt.dart';
 import '../services/song_pdf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -16,10 +18,13 @@ typedef _Document = ({
   List<Entry> melody, List<Entry> bass, String title, bool italian, String language
 });
 
-Future<Uint8List> _render(_Document song) => buildSongPdf(
-  entries: song.melody, bassEntries: song.bass, heading: song.title,
-  italian: song.italian, language: song.language,
-);
+typedef _Rendered = ({Uint8List bytes, List<ScoreRegion> regions});
+Future<_Rendered> _render(_Document song) async {
+  final regions = <ScoreRegion>[];
+  final bytes = await buildSongPdf(entries: song.melody, bassEntries: song.bass,
+      heading: song.title, italian: song.italian, language: song.language, regions: regions);
+  return (bytes: bytes, regions: regions);
+}
 
 class DesktopScore extends StatefulWidget {
   final Widget editor;
@@ -36,32 +41,137 @@ class DesktopScore extends StatefulWidget {
 class _DesktopScoreState extends State<DesktopScore> {
   double _editorFraction = .46;
   Timer? _refresh;
-  late LayoutCallback _document;
+  List<Uint8List> _pages = [];
+  List<ScoreRegion> _regions = [];
+  int _generation = 0;
+  bool _ready = false;
+  bool _failed = false;
 
-  LayoutCallback _snapshot() {
-    final state = widget.state;
-    final song = (melody: state.sequence, bass: state.bassSeq,
-      title: widget.title, italian: state.italian,
-      language: resolveLanguageCode(state.uiLang));
-    Future<Uint8List>? bytes;
-    return (_) => bytes ??= compute(_render, song);
+  void _schedule() {
+    final generation = ++_generation;
+    _refresh?.cancel();
+    _ready = false;
+    _failed = false;
+    if (widget.state.isEmpty) {
+      _pages = [];
+      _regions = [];
+      return;
+    }
+    _refresh = Timer(const Duration(milliseconds: 150), () async {
+      final state = widget.state;
+      try {
+        final result = await compute(_render, (melody: state.sequence, bass: state.bassSeq,
+          title: widget.title, italian: state.italian, language: resolveLanguageCode(state.uiLang)));
+        if (!mounted || generation != _generation) return;
+        final pages = <Uint8List>[];
+        await for (final page in Printing.raster(result.bytes, dpi: 144)) {
+          if (!mounted || generation != _generation) return;
+          pages.add(await page.toPng());
+        }
+        if (!mounted || generation != _generation) return;
+        setState(() {
+          _pages = pages;
+          _regions = result.regions;
+          _ready = true;
+        });
+      } catch (_) {
+        if (mounted && generation == _generation) setState(() => _failed = true);
+      }
+    });
   }
 
   @override
   void initState() {
     super.initState();
-    _document = _snapshot();
+    _schedule();
   }
 
   @override
   void didUpdateWidget(DesktopScore oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.revision == oldWidget.revision && widget.title == oldWidget.title) return;
-    _refresh?.cancel();
-    _refresh = Timer(const Duration(milliseconds: 180), () {
-      setState(() => _document = _snapshot());
-    });
+    if (widget.revision != oldWidget.revision || widget.title != oldWidget.title) _schedule();
   }
+
+  void _select(ScoreRegion hit) {
+    final state = widget.state;
+    if (state.isPlaying) state.stopPlayback();
+    if (state.bassMode != hit.bass) state.toggleBassMode();
+    if (hit.bass) {
+      final group = state.bassSeq[hit.index];
+      if (group.anchorStart >= 0 && group.anchorStart < state.sequence.length) {
+        state.selected = group.anchorStart;
+        state.focusMidi = null;
+      }
+      state.selectBassEntry(hit.index);
+    } else {
+      state.selectEntry(hit.index);
+    }
+  }
+
+  Future<void> _edit(ScoreRegion hit, Offset position) async {
+    final state = widget.state;
+    if (state.isPlaying || state.bassMode != hit.bass ||
+        hit.index != (hit.bass ? state.selectedBass : state.selected)) _select(hit);
+    final tr = state.tr;
+    final entry = state.controlTarget!;
+    final generation = _generation;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final lang = resolveLanguageCode(state.uiLang);
+    String label(String it, String en, String pt) => lang == 'it' ? it : lang == 'pt' ? pt : en;
+    final midi = state.effectiveFocusMidi;
+    final action = await showMenu<String>(context: context,
+      position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
+      items: [
+        if (entry.isText) PopupMenuItem(value: 'text', child: Text(tr.editText)),
+        if (entry.midis.isNotEmpty) ...[
+          for (final note in entry.midis.toSet())
+            if (entry.midis.length > 1) CheckedPopupMenuItem(value: 'focus:$note',
+              checked: midi == note, child: Text(noteLabel(note, italian: state.italian))),
+          for (final delta in [-1, 1])
+            PopupMenuItem(value: 'pitch:$delta',
+              enabled: midi != null && midi + delta >= kLowMidi && midi + delta <= kHighMidi &&
+                  (entry.run || !entry.midis.contains(midi + delta)),
+              child: Text('${label("Semitono", "Semitone", "Semitom")} ${delta > 0 ? "+1" : "−1"}')),
+          PopupMenuItem(value: 'longer', child: Text(tr.moreDuration)),
+          PopupMenuItem(value: 'shorter', child: Text(tr.lessDuration)),
+        ],
+        if (hit.bass && entry.basses.length > 1)
+          for (var i = 0; i < entry.basses.length; i++)
+            PopupMenuItem(value: 'bass:$i', child: Text('${i + 1} · ${bassLabel(entry.basses[i], italian: state.italian)}')),
+        PopupMenuItem(value: 'delete', child: Text(tr.deleteEntry)),
+      ]);
+    if (!mounted || action == null || generation != _generation) return;
+    if (action.startsWith('pitch:')) state.transposeFocusedNote(int.parse(action.substring(6)));
+    if (action.startsWith('focus:')) state.focusNoteInEntry(hit.index, int.parse(action.substring(6)));
+    if (action.startsWith('bass:')) state.focusBassInEntry(hit.index, int.parse(action.substring(5)));
+    if (action == 'longer') state.incLen();
+    if (action == 'shorter') state.decLen();
+    if (action == 'delete') state.deleteTarget();
+    if (action == 'text') {
+      final value = await promptText(context, heading: tr.editText, hint: tr.sectionTextHint,
+        initial: entry.label ?? '', confirm: tr.save, cancel: tr.cancel);
+      if (mounted && value != null && generation == _generation) state.editTextEntry(hit.index, value);
+    }
+  }
+
+  Widget _page(int index) => LayoutBuilder(builder: (context, box) {
+    final state = widget.state;
+    return ColoredBox(color: Colors.white, child: Stack(fit: StackFit.expand, children: [
+      Image.memory(_pages[index], fit: BoxFit.fill, gaplessPlayback: true),
+      if (_ready) for (final hit in _regions.where((r) => r.page == index))
+        Positioned(left: hit.x * box.maxWidth, top: hit.y * box.maxHeight,
+          width: hit.w * box.maxWidth, height: hit.h * box.maxHeight,
+          child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _select(hit),
+            onSecondaryTapUp: (e) => _edit(hit, e.globalPosition),
+            onLongPressStart: (e) => _edit(hit, e.globalPosition),
+            child: ColoredBox(color: (hit.bass == state.bassMode &&
+                    hit.index == (hit.bass ? state.selectedBass : state.selected))
+                ? const Color(0x558EB3E6) : Colors.transparent),
+          ))),
+    ]));
+  });
 
   @override
   void dispose() {
@@ -88,27 +198,16 @@ class _DesktopScoreState extends State<DesktopScore> {
       ),
       Expanded(child: widget.state.isEmpty
           ? Center(child: Text(widget.state.tr.emptyHint, textAlign: TextAlign.center))
-          : PdfPreview.builder(
-              initialPageFormat: PdfPageFormat.a4,
-              build: _document,
-              useActions: false,
-              dpi: 144,
-              pagesBuilder: (context, pages) => LayoutBuilder(builder: (context, pane) {
-                final columns = pane.maxWidth >= 1100 ? 2 : 1;
-                return GridView.builder(
-                  primary: false,
-                  padding: const EdgeInsets.all(10),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns, childAspectRatio: 210 / 297,
-                    mainAxisSpacing: 12, crossAxisSpacing: 12,
-                  ),
-                  itemCount: pages.length,
-                  itemBuilder: (_, index) => ColoredBox(color: Colors.white,
-                    child: Image(image: pages[index].image, fit: BoxFit.contain,
-                      semanticLabel: '${index + 1} / ${pages.length}')),
-                );
-              }),
-            )),
+          : _failed ? Center(child: Text(widget.state.tr.pdfExportFailed))
+          : _pages.isEmpty ? const Center(child: CircularProgressIndicator())
+          : LayoutBuilder(builder: (context, pane) => GridView.builder(
+              padding: const EdgeInsets.all(10),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: pane.maxWidth >= 1100 ? 2 : 1,
+                childAspectRatio: PdfPageFormat.a4.width / PdfPageFormat.a4.height,
+                mainAxisSpacing: 12, crossAxisSpacing: 12),
+              itemCount: _pages.length,
+              itemBuilder: (_, index) => _page(index)))),
     ]);
   });
 }
