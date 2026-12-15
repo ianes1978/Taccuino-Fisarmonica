@@ -75,7 +75,10 @@ class _DesktopScoreState extends State<DesktopScore> {
           language: resolveLanguageCode(state.uiLang), cancel: state.tr.cancel));
       if (!mounted) return;
       _scoreFocus.requestFocus();
-      if (entry != null) state.writeScoreEntry(entry, replaceIndex: replace);
+      if (entry != null && (previous == null ||
+          formatEntry(entry, italian: false) != formatEntry(previous, italian: false))) {
+        state.writeScoreEntry(entry, replaceIndex: replace);
+      }
     } finally {
       _writing = false;
     }
@@ -84,7 +87,7 @@ class _DesktopScoreState extends State<DesktopScore> {
   KeyEventResult _sheetKey(FocusNode node, KeyEvent event) {
     final char = event.character;
     if (event is! KeyDownEvent || char == null ||
-        !RegExp(r'^[A-Ga-gLlRrSsMmFf\[{]$').hasMatch(char)) return KeyEventResult.ignored;
+        !RegExp(r'^[a-glrsm\[{]$', caseSensitive: false).hasMatch(char)) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
     final bracket = char == '[' || char == '{';
     if (keys.isMetaPressed || ((!bracket || !keys.isAltPressed) && keys.isControlPressed)) {
@@ -248,7 +251,7 @@ class _DesktopScoreState extends State<DesktopScore> {
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true): state.undo,
       const SingleActivator(LogicalKeyboardKey.keyY, control: true): state.redo,
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): state.redo,
-    }, child: Focus(autofocus: true, child: Row(children: [
+    }, child: Focus(child: Row(children: [
       SizedBox(width: editorWidth, child: widget.editor),
       MouseRegion(cursor: SystemMouseCursors.resizeColumn,
         child: GestureDetector(

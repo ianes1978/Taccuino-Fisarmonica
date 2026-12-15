@@ -3,10 +3,37 @@ import '../lib/models/entry.dart';
 import '../lib/models/notation.dart';
 import '../lib/widgets/score_entry_editor.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/material.dart';
 import '../lib/models/saved_song.dart';
 import '../lib/state/app_state.dart';
 
 void main() {
+  testWidgets('Open a block, type notes, confirm and reopen with fingering', (tester) async {
+    var initial = '{';
+    Entry? result;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) =>
+      TextButton(onPressed: () async {
+        result = await showDialog<Entry>(context: context, builder: (_) =>
+          ScoreEntryEditor(position: const Offset(20, 30), initial: initial,
+              language: 'it', cancel: 'Annulla'));
+      }, child: const Text('Edit'))))));
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    final controller = tester.widget<TextField>(find.byType(TextField)).controller!;
+    expect(controller.text, '{}');
+    expect(controller.selection.extentOffset, 1);
+    await tester.enterText(find.byType(TextField), '{C D C}');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(result!.midis, [60, 62, 60]);
+    initial = formatEntry(result!, italian: false);
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '{C4(1) D4(2) C4(1)}');
+    await tester.tap(find.text('Applica ↵'));
+    await tester.pumpAndSettle();
+    expect(result!.fingers, {60: 1, 62: 2});
+  });
   test('Keyboard notation preserves grouping, repeated notes and optional fingers', () {
     final state = AppState()..audioOn = false;
     expect(state.italian, isFalse);
