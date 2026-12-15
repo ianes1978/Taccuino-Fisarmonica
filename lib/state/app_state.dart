@@ -736,6 +736,14 @@ class AppState extends ChangeNotifier {
   }
 
   /// Modifica un'etichetta; testo vuoto = eliminala.
+  void removeScoreEntry(int index) {
+    sequence.removeAt(index);
+    _bassAnchorsOnRemove(index);
+    selected = sequence.isEmpty ? null : index.clamp(0, sequence.length - 1);
+    focusMidi = targetEntry?.midis.lastOrNull;
+    _commit();
+  }
+
   void editTextEntry(int index, String text) {
     if (index < 0 || index >= sequence.length) return;
     final e = sequence[index];

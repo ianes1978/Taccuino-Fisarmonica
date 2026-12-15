@@ -70,6 +70,11 @@ Al passaggio del mouse il blocco sotto il puntatore ha un bordo ambra. Negli
 spazi fra blocchi compare una linea blu: cliccarla per inserire in quel punto,
 anche prima della prima nota o in fondo a una riga.
 
+Il cursore di scrittura appare direttamente nella pagina. Le frecce sinistra
+e destra percorrono il testo e, ai bordi del blocco, passano allo spazio
+adiacente. Le frecce su e giù raggiungono la riga vicina. Invio conferma la
+voce e porta al punto di inserimento successivo. Esc annulla la modifica in corso.
+
 Per distribuire l'app usare `flutter build windows --release` e copiare tutta
 la cartella Release. Il workflow **Windows desktop** raccoglie questa cartella
 in un archivio scaricabile dagli artifact della compilazione.

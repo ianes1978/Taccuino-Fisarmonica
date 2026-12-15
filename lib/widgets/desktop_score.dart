@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -53,41 +54,141 @@ class _DesktopScoreState extends State<DesktopScore> {
   bool _failed = false;
   final _scoreFocus = FocusNode();
   final _sheet = GlobalKey();
-  Offset? _cursor;
-  bool _writing = false;
+  final _text = TextEditingController();
+  final _textFocus = FocusNode();
+  final _scroll = ScrollController();
+  int? _editIndex;
+  int? _pageHint;
+  bool _inserting = false;
+  bool _invalid = false;
+  String _original = '';
+  Entry? _source;
+  bool get _writing => _editIndex != null;
+  bool get _draftChanged => _writing && _text.text != _original;
   final _hover = ValueNotifier<Object?>(null);
 
   String get _writeLabel => switch (resolveLanguageCode(widget.state.uiLang)) {
     'it' => 'Scrivi nota o blocco', 'pt' => 'Escrever nota ou bloco', _ => 'Write note or group',
   };
 
-  Future<void> _write({int? replace, int? insert, String initial = '', Offset? at}) async {
-    if (_writing) return;
+  void _write({int? replace, int? insert, String initial = '',
+      bool atStart = false, int? page}) {
     final state = widget.state;
-    final box = _sheet.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final location = at ?? _cursor ?? box.localToGlobal(const Offset(16, 18));
+    if (_writing && !_finish()) return;
     if (state.isPlaying) state.stopPlayback();
-    final previous = replace == null ? null : state.sequence[replace];
-    _writing = true;
-    try {
-      final entry = await showDialog<Entry>(context: context, barrierColor: Colors.transparent,
-        builder: (_) => ScoreEntryEditor(position: location,
-          initial: previous == null ? initial : formatEntry(previous, italian: state.italian),
-          language: resolveLanguageCode(state.uiLang), cancel: state.tr.cancel));
-      if (!mounted) return;
-      _scoreFocus.requestFocus();
-      if (entry != null && (previous == null ||
-          formatEntry(entry, italian: false) != formatEntry(previous, italian: false))) {
-        state.writeScoreEntry(entry, replaceIndex: replace, insertIndex: insert);
+    final index = replace ?? insert ?? ((state.targetIndex ?? -1) + 1);
+    if (index < 0 || index > state.sequence.length ||
+        (replace != null && index == state.sequence.length)) return;
+    final entry = replace == null ? null : state.sequence[index];
+    if (entry?.isBass == true) return;
+    if (entry != null && (state.selected != index || state.bassMode)) {
+      if (state.bassMode) state.toggleBassMode();
+      state.selectEntry(index);
+    }
+    final value = entry == null ? initial :
+        (entry.label ?? formatEntry(entry, italian: state.italian));
+    final closing = entry == null ? ScoreDelimiterFormatter.pairs[value] : null;
+    setState(() {
+      _editIndex = index;
+      _inserting = entry == null;
+      _pageHint = page;
+      _source = entry ?? (index < state.sequence.length ? state.sequence[index] : null);
+      _original = entry == null ? '' : value;
+      _invalid = false;
+      _text.value = TextEditingValue(text: value + (closing ?? ''),
+        selection: TextSelection.collapsed(offset: atStart ? 0 : value.length));
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _writing) {
+        _textFocus.requestFocus();
+        _reveal();
       }
-    } finally {
-      _writing = false;
-      if (mounted) _hover.value = null;
+    });
+  }
+
+  bool _finish({bool discard = false}) {
+    final index = _editIndex;
+    if (index == null) return true;
+    final state = widget.state;
+    final stillAtCursor = index < state.sequence.length
+        ? identical(state.sequence[index], _source)
+        : _inserting && _source == null && index == state.sequence.length;
+    if (!discard && _draftChanged && stillAtCursor) {
+      final entry = parseScoreEntry(_text.text);
+      final title = !_inserting && _source?.isText == true;
+      if (entry == null && !title && _text.text.trim().isNotEmpty) {
+        setState(() => _invalid = true);
+        _textFocus.requestFocus();
+        return false;
+      }
+      if (!_inserting && _text.text.trim().isEmpty) {
+        state.removeScoreEntry(index);
+      } else if (title) {
+        state.editTextEntry(index, _text.text);
+      } else if (entry != null && (_inserting ||
+          formatEntry(entry, italian: false) != formatEntry(_source!, italian: false))) {
+        state.writeScoreEntry(entry, insertIndex: _inserting ? index : null,
+          replaceIndex: _inserting ? null : index);
+      }
+    }
+    setState(() { _editIndex = null; _invalid = false; _source = null; });
+    _scoreFocus.requestFocus();
+    return true;
+  }
+
+  void _step(int direction, {bool enter = false}) {
+    final index = _editIndex!;
+    final wasGap = _inserting;
+    final inserted = wasGap && _text.text.trim().isNotEmpty;
+    final removed = !wasGap && _text.text.trim().isEmpty;
+    final page = _pageHint;
+    if (!_finish()) return;
+    final count = widget.state.sequence.length;
+    if (!wasGap || enter) {
+      final advance = !removed && (enter ? (!wasGap || inserted) : direction > 0);
+      final next = index + (advance ? 1 : 0);
+      _write(insert: next.clamp(0, count), page: page);
+    } else {
+      final next = direction < 0 ? index - 1 : index + (inserted ? 1 : 0);
+      if (next >= 0 && next < count && !widget.state.sequence[next].isBass) {
+        _write(replace: next, atStart: direction > 0);
+      } else {
+        _write(insert: next.clamp(0, count), page: page);
+      }
     }
   }
 
   KeyEventResult _sheetKey(FocusNode node, KeyEvent event) {
+    if (_writing) {
+      if (!(event is KeyDownEvent || event is KeyRepeatEvent) ||
+          !_textFocus.hasFocus) return KeyEventResult.ignored;
+      final key = event.logicalKey;
+      if (key == LogicalKeyboardKey.escape) {
+        _finish(discard: true);
+        return KeyEventResult.handled;
+      }
+      final keys = HardwareKeyboard.instance;
+      if (keys.isShiftPressed || keys.isControlPressed || keys.isAltPressed ||
+          keys.isMetaPressed || !_text.selection.isCollapsed ||
+          !_text.value.composing.isCollapsed) return KeyEventResult.ignored;
+      final pos = _text.selection.extentOffset;
+      if (key == LogicalKeyboardKey.arrowLeft && pos == 0 ||
+          key == LogicalKeyboardKey.arrowRight && pos == _text.text.length) {
+        _step(key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+        _vertical(key == LogicalKeyboardKey.arrowUp ? -1 : 1);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent && (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+        event.logicalKey == LogicalKeyboardKey.arrowRight)) {
+      final i = widget.state.targetIndex;
+      _write(replace: i, atStart: event.logicalKey == LogicalKeyboardKey.arrowRight);
+      return KeyEventResult.handled;
+    }
     final char = event.character;
     if (event is! KeyDownEvent || char == null ||
         !RegExp(r'^[a-glrsm\[{]$', caseSensitive: false).hasMatch(char)) return KeyEventResult.ignored;
@@ -99,6 +200,79 @@ class _DesktopScoreState extends State<DesktopScore> {
     final target = _hover.value;
     _write(initial: char, insert: target is ScoreGap ? target.index : null);
     return KeyEventResult.handled;
+  }
+
+  ({int page, Rect rect}) _anchor() {
+    final index = _editIndex;
+    final region = _regions.where((r) => !r.bass && r.index == index).firstOrNull;
+    Rect rect(ScoreRegion r) => Rect.fromLTWH(r.x, r.y, r.w, r.h);
+    if (!_inserting && region != null) return (page: region.page, rect: rect(region));
+    final pages = <int>{if (_pageHint != null) _pageHint!, if (region != null) region.page,
+      if (_regions.isNotEmpty) _regions.last.page};
+    for (final page in pages) {
+      final gap = scoreGaps(_regions.where((r) => r.page == page))
+          .where((g) => g.index == index).firstOrNull;
+      if (gap != null) return (page: page, rect: gap.rect);
+    }
+    return (page: 0, rect: const Rect.fromLTWH(.054, .045, .02, .024));
+  }
+
+  ({Rect rect, double scale}) _fieldGeometry(double width) {
+    final columns = width >= 1100 ? 2 : 1;
+    final w = (width - 20 - (columns - 1) * 12) / columns;
+    final h = w * PdfPageFormat.a4.height / PdfPageFormat.a4.width;
+    final anchor = _anchor();
+    final r = anchor.rect;
+    return (rect: Rect.fromLTWH(10 + (anchor.page % columns) * (w + 12) + r.left * w,
+        10 + (anchor.page ~/ columns) * (h + 12) + r.top * h,
+        r.width * w, r.height * h), scale: w / PdfPageFormat.a4.width);
+  }
+
+  void _reveal() {
+    final sheet = _sheet.currentContext?.findRenderObject() as RenderBox?;
+    if (!_writing || !_scroll.hasClients || sheet == null) return;
+    final r = _fieldGeometry(sheet.size.width).rect;
+    final y = _scroll.offset;
+    if (r.top < y || r.bottom + 10 > y + sheet.size.height) {
+      _scroll.jumpTo((r.center.dy - sheet.size.height / 2)
+          .clamp(0.0, _scroll.position.maxScrollExtent));
+    }
+  }
+
+  void _vertical(int direction) {
+    final anchor = _anchor();
+    ScoreRegion? nearest;
+    var bestRow = double.infinity;
+    var bestX = double.infinity;
+    for (final r in _regions.where((r) => !r.bass)) {
+      final dy = (r.page - anchor.page + r.y + r.h / 2 - anchor.rect.center.dy) * direction;
+      if (dy < anchor.rect.height / 2) continue;
+      final dx = (r.x + r.w / 2 - anchor.rect.center.dx).abs();
+      if (dy < bestRow - .004 || ((dy - bestRow).abs() < .004 && dx < bestX)) {
+        bestRow = dy;
+        bestX = dx;
+        nearest = r;
+      }
+    }
+    if (nearest == null || nearest.index >= widget.state.sequence.length) return;
+    final target = widget.state.sequence[nearest.index];
+    if (!_finish()) return;
+    final index = widget.state.sequence.indexOf(target);
+    if (index >= 0) _write(replace: index, atStart: true);
+  }
+
+  Widget _inlineField(BoxConstraints pane) {
+    final geometry = _fieldGeometry(pane.maxWidth);
+    final r = geometry.rect;
+    final font = (12 * geometry.scale).clamp(12.0, 30.0);
+    final width = math.min(pane.maxWidth - 12, math.max(r.width,
+        (_text.text.length + 1) * font * .62 + 8));
+    final left = r.left.clamp(0.0, math.max(0.0, pane.maxWidth - width - 4));
+    return Positioned(left: left, width: width,
+      top: r.top - (_scroll.hasClients ? _scroll.offset : 0),
+      child: ScoreEntryEditor(controller: _text, focus: _textFocus, size: font,
+        invalid: _invalid, onChange: (_) => setState(() => _invalid = false),
+        onSubmit: () => _step(1, enter: true), onOutside: () => _finish()));
   }
 
   void _schedule() {
@@ -129,6 +303,7 @@ class _DesktopScoreState extends State<DesktopScore> {
           _regions = result.regions;
           _ready = true;
         });
+        if (_writing) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _reveal(); });
       } catch (_) {
         if (mounted && generation == _generation) setState(() => _failed = true);
       }
@@ -197,7 +372,7 @@ class _DesktopScoreState extends State<DesktopScore> {
         PopupMenuItem(value: 'delete', child: Text(tr.deleteEntry)),
       ]);
     if (!mounted || action == null || generation != _generation) return;
-    if (action == 'write') await _write(replace: hit.index, at: position);
+    if (action == 'write') _write(replace: hit.index);
     if (action.startsWith('pitch:')) state.transposeFocusedNote(int.parse(action.substring(6)));
     if (action.startsWith('focus:')) state.focusNoteInEntry(hit.index, int.parse(action.substring(6)));
     if (action.startsWith('bass:')) state.focusBassInEntry(hit.index, int.parse(action.substring(5)));
@@ -224,7 +399,6 @@ class _DesktopScoreState extends State<DesktopScore> {
             onExit: (_) { if (!_writing && _hover.value == hit) _hover.value = null; },
             child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapDown: (event) => _cursor = event.globalPosition,
             onTap: () {
               _scoreFocus.requestFocus();
               _select(hit);
@@ -232,9 +406,8 @@ class _DesktopScoreState extends State<DesktopScore> {
             onDoubleTap: !hit.bass && state.sequence[hit.index].midis.isNotEmpty
                 ? () {
                     _select(hit);
-                    _write(replace: hit.index, at: _cursor);
+                    _write(replace: hit.index);
                   } : null,
-            onDoubleTapDown: (event) => _cursor = event.globalPosition,
             onSecondaryTapUp: (e) => _edit(hit, e.globalPosition),
             onLongPressStart: (e) => _edit(hit, e.globalPosition),
             child: ValueListenableBuilder<Object?>(valueListenable: _hover,
@@ -250,13 +423,12 @@ class _DesktopScoreState extends State<DesktopScore> {
         Positioned(left: gap.rect.left * box.maxWidth, top: gap.rect.top * box.maxHeight,
           width: gap.rect.width * box.maxWidth, height: gap.rect.height * box.maxHeight,
           child: MouseRegion(cursor: SystemMouseCursors.text,
-            onEnter: (e) { _cursor = e.position; _hover.value = gap; },
+            onEnter: (_) => _hover.value = gap,
             onExit: (_) { if (!_writing && _hover.value == gap) _hover.value = null; },
             child: GestureDetector(behavior: HitTestBehavior.opaque,
               onTapUp: (e) {
-                _cursor = e.globalPosition;
                 _hover.value = gap;
-                _write(insert: gap.index, at: e.globalPosition);
+                _write(insert: gap.index, page: index);
               },
               child: ValueListenableBuilder<Object?>(valueListenable: _hover,
                 builder: (_, target, child) => target == gap
@@ -271,6 +443,9 @@ class _DesktopScoreState extends State<DesktopScore> {
   @override
   void dispose() {
     _hover.dispose();
+    _text.dispose();
+    _textFocus.dispose();
+    _scroll.dispose();
     _scoreFocus.dispose();
     _refresh?.cancel();
     super.dispose();
@@ -301,40 +476,42 @@ class _DesktopScoreState extends State<DesktopScore> {
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
           child: Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(widget.title, style: display(size: 17)),
+            Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
             IconButton(icon: const Icon(Icons.edit_note), tooltip: _writeLabel,
               onPressed: () => _write()),
-            if (widget.state.hasUnsavedChanges)
-              Text(widget.state.tr.unsaved, style: mono(size: 12, color: Palette.brass)),
+            if (widget.state.hasUnsavedChanges || _draftChanged)
+              Text(widget.state.tr.unsaved, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette.brass)),
             IconButton(icon: const Icon(Icons.undo),
               tooltip: '${state.tr.undo} (Ctrl+Z)',
               onPressed: state.canUndo ? state.undo : null),
             IconButton(icon: const Icon(Icons.redo),
               tooltip: '${state.tr.redo} (Ctrl+Y)',
               onPressed: state.canRedo ? state.redo : null),
-            TextButton.icon(onPressed: widget.state.hasUnsavedChanges ? widget.onSave : null,
+            TextButton.icon(onPressed: widget.state.hasUnsavedChanges || _draftChanged ? () { if (_finish()) widget.onSave(); } : null,
               icon: const Icon(Icons.save_outlined), label: Text(widget.state.tr.save)),
-            TextButton(onPressed: widget.state.isEmpty && widget.state.loadedName == null
-                ? null : widget.onSaveAs, child: Text(widget.state.tr.menuSaveAs)),
+            TextButton(onPressed: !_draftChanged && widget.state.isEmpty && widget.state.loadedName == null
+                ? null : () { if (_finish()) widget.onSaveAs(); }, child: Text(widget.state.tr.menuSaveAs)),
           ])),
         Expanded(child: Focus(focusNode: _scoreFocus, autofocus: true, onKeyEvent: _sheetKey,
-          child: GestureDetector(key: _sheet, behavior: HitTestBehavior.opaque,
-            onTapUp: (event) {
-              _cursor = event.globalPosition;
-              _scoreFocus.requestFocus();
-              if (widget.state.isEmpty) _write(at: _cursor);
-            }, child: widget.state.isEmpty
-          ? Center(child: Text(_writeLabel, textAlign: TextAlign.center))
-          : _failed ? Center(child: Text(widget.state.tr.pdfExportFailed))
-          : _pages.isEmpty ? const Center(child: CircularProgressIndicator())
-          : LayoutBuilder(builder: (context, pane) => GridView.builder(
-              padding: const EdgeInsets.all(10),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: pane.maxWidth >= 1100 ? 2 : 1,
-                childAspectRatio: PdfPageFormat.a4.width / PdfPageFormat.a4.height,
-                mainAxisSpacing: 12, crossAxisSpacing: 12),
-              itemCount: _pages.length,
-              itemBuilder: (_, index) => _page(index)))))),
+          child: LayoutBuilder(key: _sheet, builder: (context, pane) {
+            return AnimatedBuilder(animation: _scroll, builder: (_, __) => Stack(
+              fit: StackFit.expand, children: [
+                if (state.isEmpty)
+                  GestureDetector(behavior: HitTestBehavior.opaque,
+                    onTap: () => _write(insert: 0),
+                    child: ColoredBox(color: Colors.white, child: _writing ? const SizedBox()
+                      : Center(child: Text(_writeLabel, style: const TextStyle(color: Colors.black54)))))
+                else if (_failed) Center(child: Text(state.tr.pdfExportFailed))
+                else if (_pages.isEmpty) const Center(child: CircularProgressIndicator())
+                else GridView.builder(controller: _scroll, padding: const EdgeInsets.all(10),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: pane.maxWidth >= 1100 ? 2 : 1,
+                    childAspectRatio: PdfPageFormat.a4.width / PdfPageFormat.a4.height,
+                    mainAxisSpacing: 12, crossAxisSpacing: 12),
+                  itemCount: _pages.length, itemBuilder: (_, index) => _page(index)),
+                if (_writing) _inlineField(pane),
+              ]));
+          }))),
       ])),
     ])));
   });
