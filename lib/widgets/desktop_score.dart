@@ -12,6 +12,7 @@ import '../models/entry.dart';
 import '../models/notation.dart';
 import 'text_prompt.dart';
 import 'score_entry_editor.dart';
+import 'score_gaps.dart';
 import '../services/song_pdf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -54,12 +55,13 @@ class _DesktopScoreState extends State<DesktopScore> {
   final _sheet = GlobalKey();
   Offset? _cursor;
   bool _writing = false;
+  final _hover = ValueNotifier<Object?>(null);
 
   String get _writeLabel => switch (resolveLanguageCode(widget.state.uiLang)) {
     'it' => 'Scrivi nota o blocco', 'pt' => 'Escrever nota ou bloco', _ => 'Write note or group',
   };
 
-  Future<void> _write({int? replace, String initial = '', Offset? at}) async {
+  Future<void> _write({int? replace, int? insert, String initial = '', Offset? at}) async {
     if (_writing) return;
     final state = widget.state;
     final box = _sheet.currentContext?.findRenderObject() as RenderBox?;
@@ -77,10 +79,11 @@ class _DesktopScoreState extends State<DesktopScore> {
       _scoreFocus.requestFocus();
       if (entry != null && (previous == null ||
           formatEntry(entry, italian: false) != formatEntry(previous, italian: false))) {
-        state.writeScoreEntry(entry, replaceIndex: replace);
+        state.writeScoreEntry(entry, replaceIndex: replace, insertIndex: insert);
       }
     } finally {
       _writing = false;
+      if (mounted) _hover.value = null;
     }
   }
 
@@ -93,12 +96,14 @@ class _DesktopScoreState extends State<DesktopScore> {
     if (keys.isMetaPressed || ((!bracket || !keys.isAltPressed) && keys.isControlPressed)) {
       return KeyEventResult.ignored;
     }
-    _write(initial: char);
+    final target = _hover.value;
+    _write(initial: char, insert: target is ScoreGap ? target.index : null);
     return KeyEventResult.handled;
   }
 
   void _schedule() {
     final generation = ++_generation;
+    _hover.value = null;
     _refresh?.cancel();
     _ready = false;
     _failed = false;
@@ -208,12 +213,16 @@ class _DesktopScoreState extends State<DesktopScore> {
 
   Widget _page(int index) => LayoutBuilder(builder: (context, box) {
     final state = widget.state;
+    final pageRegions = _regions.where((r) => r.page == index);
     return ColoredBox(color: Colors.white, child: Stack(fit: StackFit.expand, children: [
       Image.memory(_pages[index], fit: BoxFit.fill, gaplessPlayback: true),
-      if (_ready) for (final hit in _regions.where((r) => r.page == index))
+      if (_ready) for (final hit in pageRegions)
         Positioned(left: hit.x * box.maxWidth, top: hit.y * box.maxHeight,
           width: hit.w * box.maxWidth, height: hit.h * box.maxHeight,
-          child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
+          child: MouseRegion(cursor: SystemMouseCursors.click,
+            onEnter: (_) => _hover.value = hit,
+            onExit: (_) { if (!_writing && _hover.value == hit) _hover.value = null; },
+            child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: (event) => _cursor = event.globalPosition,
             onTap: () {
@@ -228,15 +237,40 @@ class _DesktopScoreState extends State<DesktopScore> {
             onDoubleTapDown: (event) => _cursor = event.globalPosition,
             onSecondaryTapUp: (e) => _edit(hit, e.globalPosition),
             onLongPressStart: (e) => _edit(hit, e.globalPosition),
-            child: ColoredBox(color: (hit.bass == state.bassMode &&
-                    hit.index == (hit.bass ? state.selectedBass : state.selected))
-                ? const Color(0x558EB3E6) : Colors.transparent),
+            child: ValueListenableBuilder<Object?>(valueListenable: _hover,
+              builder: (_, target, child) => DecoratedBox(decoration: BoxDecoration(
+                color: target == hit ? const Color(0x40F5BB4C) :
+                    (hit.bass == state.bassMode && hit.index == (hit.bass ? state.selectedBass : state.selected))
+                        ? const Color(0x558EB3E6) : Colors.transparent,
+                borderRadius: BorderRadius.circular(3),
+                border: target == hit ? Border.all(color: const Color(0xFF986000), width: 1.5) : null,
+              ))),
           ))),
+      if (_ready) for (final gap in scoreGaps(pageRegions))
+        Positioned(left: gap.rect.left * box.maxWidth, top: gap.rect.top * box.maxHeight,
+          width: gap.rect.width * box.maxWidth, height: gap.rect.height * box.maxHeight,
+          child: MouseRegion(cursor: SystemMouseCursors.text,
+            onEnter: (e) { _cursor = e.position; _hover.value = gap; },
+            onExit: (_) { if (!_writing && _hover.value == gap) _hover.value = null; },
+            child: GestureDetector(behavior: HitTestBehavior.opaque,
+              onTapUp: (e) {
+                _cursor = e.globalPosition;
+                _hover.value = gap;
+                _write(insert: gap.index, at: e.globalPosition);
+              },
+              child: ValueListenableBuilder<Object?>(valueListenable: _hover,
+                builder: (_, target, child) => target == gap
+                    ? Center(child: Container(width: 3, height: double.infinity,
+                        decoration: BoxDecoration(color: const Color(0xFF006AC1),
+                          borderRadius: BorderRadius.circular(1.5))))
+                    : const SizedBox.expand()),
+            ))),
     ]));
   });
 
   @override
   void dispose() {
+    _hover.dispose();
     _scoreFocus.dispose();
     _refresh?.cancel();
     super.dispose();
@@ -288,7 +322,7 @@ class _DesktopScoreState extends State<DesktopScore> {
             onTapUp: (event) {
               _cursor = event.globalPosition;
               _scoreFocus.requestFocus();
-              _write(at: _cursor);
+              if (widget.state.isEmpty) _write(at: _cursor);
             }, child: widget.state.isEmpty
           ? Center(child: Text(_writeLabel, textAlign: TextAlign.center))
           : _failed ? Center(child: Text(widget.state.tr.pdfExportFailed))

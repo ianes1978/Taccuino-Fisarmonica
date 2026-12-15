@@ -6,8 +6,26 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import '../lib/models/saved_song.dart';
 import '../lib/state/app_state.dart';
+import '../lib/services/song_pdf.dart';
+import '../lib/widgets/score_gaps.dart';
 
 void main() {
+  test('Insertion caret follows printed rows and skips bass annotations', () {
+    ScoreRegion box(int i, double x, double y, {bool bass = false}) =>
+        (page: 0, index: i, bass: bass, x: x, y: y, w: .12, h: .03);
+    final gaps = scoreGaps([box(0, .1, .2), box(0, .1, .24, bass: true),
+      box(1, .24, .2), box(2, .1, .3)]);
+    expect(gaps.map((g) => g.index), [0, 1, 2, 2, 3]);
+    expect(gaps[1].rect.left, closeTo(.22, .00001));
+    expect(gaps[1].rect.right, .24);
+    final state = AppState()..audioOn = false;
+    state.writeScoreEntry(Entry.single(60));
+    state.writeScoreEntry(Entry.single(64));
+    state.writeScoreEntry(Entry.single(62), insertIndex: gaps[1].index);
+    expect(state.sequence.map((e) => e.midis.single), [60, 62, 64]);
+    state.undo();
+    expect(state.sequence.map((e) => e.midis.single), [60, 64]);
+  });
   testWidgets('Open a block, type notes, confirm and reopen with fingering', (tester) async {
     var initial = '{';
     Entry? result;

@@ -66,6 +66,10 @@ con `{` un abbellimento. Separare le note con spazi e confermare con Invio.
 Ad esempio `[C E G]`, `{C D C}` oppure `C5(3)--`. L'ottava predefinita è 4.
 Un doppio clic riapre la voce per aggiungere la diteggiatura o correggere le note.
 
+Al passaggio del mouse il blocco sotto il puntatore ha un bordo ambra. Negli
+spazi fra blocchi compare una linea blu: cliccarla per inserire in quel punto,
+anche prima della prima nota o in fondo a una riga.
+
 Per distribuire l'app usare `flutter build windows --release` e copiare tutta
 la cartella Release. Il workflow **Windows desktop** raccoglie questa cartella
 in un archivio scaricabile dagli artifact della compilazione.

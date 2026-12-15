@@ -402,11 +402,12 @@ class AppState extends ChangeNotifier {
     writeScoreEntry(Entry.single(midi));
   }
 
-  void writeScoreEntry(Entry entry, {int? replaceIndex}) {
+  void writeScoreEntry(Entry entry, {int? replaceIndex, int? insertIndex}) {
+    assert(replaceIndex == null || insertIndex == null);
     // Inserisce SUBITO DOPO la voce bersaglio (default = ultima), così si
     // possono inserire note anche in mezzo. La nuova voce diventa selezionata.
     final i = targetIndex;
-    final insertAt = replaceIndex ?? (i == null ? 0 : i + 1);
+    final insertAt = replaceIndex ?? insertIndex ?? (i == null ? 0 : i + 1);
     if (replaceIndex == null) {
       sequence.insert(insertAt, entry);
       _bassAnchorsOnInsert(insertAt);
