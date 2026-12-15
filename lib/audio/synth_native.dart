@@ -7,7 +7,7 @@ import 'package:flutter_soloud/flutter_soloud.dart';
 /// (due onde triangolari leggermente scordate) e lo riproduce con SoLoud.
 /// Nessun asset audio esterno; buffer in cache per MIDI.
 class Synth {
-  final SoLoud _soloud = SoLoud.instance;
+  late final SoLoud _soloud = SoLoud.instance;
   final Map<int, AudioSource> _cache = {};
   bool _ready = false;
 
