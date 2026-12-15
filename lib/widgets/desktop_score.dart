@@ -267,7 +267,7 @@ class _DesktopScoreState extends State<DesktopScore> {
     final font = (12 * geometry.scale).clamp(12.0, 30.0);
     final width = math.min(pane.maxWidth - 12, math.max(r.width,
         (_text.text.length + 1) * font * .62 + 8));
-    final left = r.left.clamp(0.0, math.max(0.0, pane.maxWidth - width - 4));
+    final left = r.left.clamp(0.0, math.max(0.0, pane.maxWidth - width - 4)).toDouble();
     return Positioned(left: left, width: width,
       top: r.top - (_scroll.hasClients ? _scroll.offset : 0),
       child: ScoreEntryEditor(controller: _text, focus: _textFocus, size: font,
