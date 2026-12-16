@@ -47,6 +47,7 @@ class HomeScreen extends StatelessWidget {
                   state.onKeyTap(midi);
                 },
                 highlightedMidis: state.highlightedMidis,
+                runPositions: state.runPositions,
                 focusMidi: state.keyboardFocusMidi,
                 fingers: state.highlightedFingers,
                 fingers2: state.highlightedFingers2,

@@ -295,6 +295,16 @@ class AppState extends ChangeNotifier {
   /// Note da evidenziare sui tasti.
   Set<int> get highlightedMidis => _activeEntry?.midis.toSet() ?? const {};
 
+  Map<int, List<int>> get runPositions {
+    final entry = _activeEntry;
+    if (entry == null || !entry.run) return const {};
+    final positions = <int, List<int>>{};
+    for (var i = 0; i < entry.midis.length; i++) {
+      positions.putIfAbsent(entry.midis[i], () => []).add(i + 1);
+    }
+    return positions;
+  }
+
   Set<int> get highlightedBassCodes {
     if (!isPlaying && bassMode && selectedBass != null && bassTargetEntry != null) {
       final group = bassTargetEntry!;

@@ -14,6 +14,7 @@ class PianoKeyboard extends StatefulWidget {
 
   /// Note evidenziate (voce selezionata o in riproduzione).
   final Set<int> highlightedMidis;
+  final Map<int, List<int>> runPositions;
 
   /// Nota a fuoco, marcata più forte delle altre evidenziate.
   final int? focusMidi;
@@ -30,6 +31,7 @@ class PianoKeyboard extends StatefulWidget {
     required this.onTap,
     this.adjustableHeight = false,
     this.highlightedMidis = const {},
+    this.runPositions = const {},
     this.focusMidi,
     this.fingers = const {},
     this.fingers2 = const {},
@@ -222,7 +224,9 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
             ),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
+          child: widget.runPositions.containsKey(midi)
+              ? _runLabel(midi, small: false)
+              : Row(
             children: [
               _fingerOnKey(finger, finger2, small: false),
               if (!widget.adjustableHeight) const Spacer(),
@@ -296,7 +300,9 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
               ],
             ),
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
+            child: widget.runPositions.containsKey(midi)
+                ? _runLabel(midi, small: true)
+                : Row(
               children: [
                 _fingerOnKey(finger, finger2, small: true),
                 Expanded(child: FittedBox(alignment: Alignment.centerRight,
@@ -310,6 +316,50 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _runLabel(int midi, {required bool small}) {
+    final positions = widget.runPositions[midi]!;
+    final labels = [
+      for (final position in positions.take(3)) position.toString(),
+      if (positions.length > 3) '+${positions.length - 3}',
+    ];
+    return Tooltip(
+      message: 'Ordine nella sequenza: ${positions.join(', ')}',
+      child: LayoutBuilder(builder: (context, constraints) {
+        return Stack(alignment: Alignment.centerLeft, children: [
+          SizedBox(width: constraints.maxWidth * (small ? .50 : .42),
+            child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+              child: Row(children: [
+                _fingerOnKey(widget.fingers[midi], widget.fingers2[midi], small: small),
+                _keyLabel(midi, color: small ? Palette.bg : Palette.brassDeep, small: small),
+              ]),
+            ),
+          ),
+          Align(alignment: Alignment.centerRight, child: SizedBox(
+            width: constraints.maxWidth * (small ? .48 : .55),
+            height: small ? blackH : whiteH - blackH,
+            child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight,
+              child: Row(children: [
+                for (final label in labels)
+                  Padding(padding: const EdgeInsets.only(left: 2),
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 19),
+                      height: 19,
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: const Color(0xFFAD2633),
+                        borderRadius: BorderRadius.circular(12)),
+                      child: Text(label, style: const TextStyle(color: Colors.white,
+                        fontSize: 12, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+              ]),
+            ),
+          )),
+        ]);
+      }),
     );
   }
 

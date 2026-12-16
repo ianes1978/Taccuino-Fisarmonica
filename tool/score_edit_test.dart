@@ -11,6 +11,13 @@ import '../lib/services/song_pdf.dart';
 import '../lib/widgets/score_gaps.dart';
 
 void main() {
+  test('Run positions follow performance order including repeated pitches', () {
+    final state = AppState()..audioOn = false;
+    state.sequence.add(parseScoreEntry('{G4 C4 G4}')!);
+    expect(state.runPositions, {67: [1, 3], 60: [2]});
+    state.sequence.add(parseScoreEntry('[C4 G4]')!);
+    expect(state.runPositions, isEmpty);
+  });
   testWidgets('Typing after a bass selection writes the left hand and leaves the melody intact', (tester) async {
     final state = AppState()..audioOn = false;
     state.loadSong(SavedSong(name: 'Test', savedAt: '', entries: [Entry.single(60), Entry.single(64)]));
