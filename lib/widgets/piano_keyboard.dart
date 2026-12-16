@@ -8,6 +8,7 @@ import '../theme.dart';
 /// Tastiera verticale in vista fisarmonica: nota più grave in cima,
 /// più acuta in fondo. Si3 (B3, 59) in cima .. Do6 (C6, 84) in fondo.
 class PianoKeyboard extends StatefulWidget {
+  final bool adjustableHeight;
   final bool italian;
   final ValueChanged<int> onTap;
 
@@ -27,6 +28,7 @@ class PianoKeyboard extends StatefulWidget {
     super.key,
     required this.italian,
     required this.onTap,
+    this.adjustableHeight = false,
     this.highlightedMidis = const {},
     this.focusMidi,
     this.fingers = const {},
@@ -38,8 +40,10 @@ class PianoKeyboard extends StatefulWidget {
 }
 
 class _PianoKeyboardState extends State<PianoKeyboard> {
-  static const double whiteH = 44;
-  static const double blackH = 30;
+  int _zoomStep = 1;
+  double get _scale => widget.adjustableHeight ? 1 + _zoomStep * .25 : 1;
+  double get whiteH => 44 * _scale;
+  double get blackH => 30 * _scale;
   static const double blackWidthFactor = 0.56;
 
   final ScrollController _scroll = ScrollController();
@@ -105,6 +109,40 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.adjustableHeight) return _keyboard();
+    return Column(children: [
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        IconButton(
+          tooltip: 'Riduci altezza dei tasti',
+          onPressed: _zoomStep > 0 ? () => _zoom(-1) : null,
+          icon: const Icon(Icons.remove),
+        ),
+        Text('${(_scale * 100).round()}%'),
+        IconButton(
+          tooltip: 'Aumenta altezza dei tasti',
+          onPressed: _zoomStep < 6 ? () => _zoom(1) : null,
+          icon: const Icon(Icons.add),
+        ),
+      ]),
+      Expanded(child: _keyboard()),
+    ]);
+  }
+
+  void _zoom(int delta) {
+    final previous = whiteH;
+    final center = _scroll.hasClients
+        ? (_scroll.offset + _scroll.position.viewportDimension / 2) / previous
+        : null;
+    setState(() => _zoomStep += delta);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || center == null || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      _scroll.jumpTo((center * whiteH - position.viewportDimension / 2)
+          .clamp(0.0, position.maxScrollExtent));
+    });
+  }
+
+  Widget _keyboard() {
     return LayoutBuilder(
       builder: (context, constraints) {
         // All'avvio, centra la tastiera.
@@ -187,7 +225,7 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
           child: Row(
             children: [
               _fingerOnKey(finger, finger2, small: false),
-              const Spacer(),
+              if (!widget.adjustableHeight) const Spacer(),
               _keyLabel(
                 midi,
                 color: active ? Palette.brassDeep : const Color(0xFF6B5E4C),
@@ -261,12 +299,12 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
             child: Row(
               children: [
                 _fingerOnKey(finger, finger2, small: true),
-                const Spacer(),
-                _keyLabel(
+                Expanded(child: FittedBox(alignment: Alignment.centerRight,
+                  fit: BoxFit.scaleDown, child: _keyLabel(
                   midi,
                   color: active ? Palette.bg : Palette.brass,
                   small: true,
-                ),
+                ))),
               ],
             ),
           ),
@@ -304,7 +342,7 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
     return RichText(
       text: TextSpan(
         style: mono(
-          size: small ? 11 : 13,
+          size: (small ? 11 : 13) * _scale,
           weight: FontWeight.w700,
           color: color,
         ),
@@ -314,7 +352,7 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
           TextSpan(
             text: oct,
             style: mono(
-              size: small ? 8 : 9,
+              size: (small ? 8 : 9) * _scale,
               weight: FontWeight.w400,
               color: color,
             ),

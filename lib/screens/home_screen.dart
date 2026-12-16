@@ -40,6 +40,7 @@ class HomeScreen extends StatelessWidget {
                 },
               );
               final piano = PianoKeyboard(
+                adjustableHeight: wide,
                 italian: state.italian,
                 onTap: (midi) {
                   if (wide && state.bassMode) state.toggleBassMode();
