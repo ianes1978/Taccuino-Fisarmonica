@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
+import '../chord_flow/arrangement.dart';
+import 'chord_flow_dialog.dart';
 import '../l10n/strings.dart';
 import '../models/entry.dart';
 import '../models/notation.dart';
@@ -414,10 +416,14 @@ class _DesktopScoreState extends State<DesktopScore> {
         r.width * w, r.height * h), scale: w / PdfPageFormat.a4.width);
   }
 
-  void _reveal() {
+  int? _revealChord;
+
+  void _reveal({ScoreRegion? region}) {
     final sheet = _sheet.currentContext?.findRenderObject() as RenderBox?;
-    if (!_writing || !_scroll.hasClients || sheet == null) return;
-    final r = _fieldGeometry(sheet.size.width).rect;
+    if ((!_writing && region == null) || !_scroll.hasClients || sheet == null) return;
+    final at = region == null ? null : (page: region.page,
+      rect: Rect.fromLTWH(region.x, region.y, region.w, region.h));
+    final r = _fieldGeometry(sheet.size.width, at: at).rect;
     final y = _scroll.offset;
     if (r.top < y || r.bottom + 10 > y + sheet.size.height) {
       _scroll.jumpTo((r.center.dy - sheet.size.height / 2)
@@ -538,7 +544,15 @@ class _DesktopScoreState extends State<DesktopScore> {
           _regions = result.regions;
           _ready = true;
         });
-        if (_writing) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _reveal(); });
+        final target = _revealChord;
+        _revealChord = null;
+        if (_writing || target != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || generation != _generation) return;
+            final region = _regions.where((r) => !r.bass && r.index == target).firstOrNull;
+            _reveal(region: _writing ? null : region);
+          });
+        }
       } catch (_) {
         if (mounted && generation == _generation) setState(() => _failed = true);
       }
@@ -590,6 +604,24 @@ class _DesktopScoreState extends State<DesktopScore> {
     }
   }
 
+  Future<void> _chordFlow() async {
+    final state = widget.state;
+    final gap = _writing && _inserting && !_draftChanged ? _editIndex : null;
+    if (!_applyBass() || !_finish()) return;
+    if (state.isPlaying) state.stopPlayback();
+    final revision = state.documentRevision;
+    final edit = await showDialog<Arrangement>(
+      context: context, barrierDismissible: false,
+      builder: (_) => ChordFlowDialog(state: state, gap: gap),
+    );
+    if (!mounted || state.documentRevision != revision) return;
+    if (edit != null) {
+      state.applyArrangement(edit);
+      _revealChord = state.selected;
+    }
+    _scoreFocus.requestFocus();
+  }
+
   Future<void> _edit(ScoreRegion hit, Offset position) async {
     final state = widget.state;
     if (state.isPlaying || state.bassMode != hit.bass ||
@@ -606,6 +638,7 @@ class _DesktopScoreState extends State<DesktopScore> {
       items: [
         if (entry.isText) PopupMenuItem(value: 'text', child: Text(tr.editText)),
         if (entry.midis.isNotEmpty) ...[
+          const PopupMenuItem(value: 'flow', child: Text('Chord Flow')),
           PopupMenuItem(value: 'write', child: Text(_writeLabel)),
           for (final note in entry.midis.toSet())
             if (entry.midis.length > 1) CheckedPopupMenuItem(value: 'focus:$note',
@@ -624,6 +657,7 @@ class _DesktopScoreState extends State<DesktopScore> {
         PopupMenuItem(value: 'delete', child: Text(tr.deleteEntry)),
       ]);
     if (!mounted || action == null || generation != _generation) return;
+    if (action == 'flow') await _chordFlow();
     if (action == 'write') _write(replace: hit.index);
     if (action.startsWith('pitch:')) state.transposeFocusedNote(int.parse(action.substring(6)));
     if (action.startsWith('focus:')) state.focusNoteInEntry(hit.index, int.parse(action.substring(6)));
@@ -662,7 +696,11 @@ class _DesktopScoreState extends State<DesktopScore> {
             onDoubleTap: !hit.bass && !state.sequence[hit.index].isBass
                 ? () {
                     _select(hit);
-                    _write(replace: hit.index);
+                    if (state.sequence[hit.index].lyric != null && !state.sequence[hit.index].isText) {
+                      _chordFlow();
+                    } else {
+                      _write(replace: hit.index);
+                    }
                   } : null,
             onSecondaryTapUp: (e) => _edit(hit, e.globalPosition),
             onLongPressStart: (e) => _edit(hit, e.globalPosition),
@@ -694,7 +732,7 @@ class _DesktopScoreState extends State<DesktopScore> {
                     : const SizedBox.expand()),
             ))),
       if (_ready) for (final r in pageRegions.where((r) => !r.bass &&
-          state.sequence[r.index].midis.isNotEmpty))
+          state.sequence[r.index].midis.isNotEmpty && state.sequence[r.index].lyric == null))
         ..._bassLane(r, box, start, end),
       if (_ready && start != null && end != null) for (final gap in scoreGaps(pageRegions))
         if (gap.index > start && gap.index <= end && gap.rect.width < .026)
@@ -799,6 +837,8 @@ class _DesktopScoreState extends State<DesktopScore> {
             Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
             IconButton(icon: const Icon(Icons.edit_note), tooltip: _writeLabel,
               onPressed: () => _write()),
+            TextFieldTapRegion(child: TextButton.icon(onPressed: _chordFlow,
+              icon: const Icon(Icons.piano_outlined), label: const Text('Chord Flow'))),
             if (widget.state.hasUnsavedChanges || _draftChanged || _bassDraft)
               Text(widget.state.tr.unsaved, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette.brass)),
             IconButton(icon: const Icon(Icons.undo),

@@ -12,6 +12,8 @@ class Palette {
   static const ivory = Color(0xFFECE3D6); // avorio testo
   static const muted = Color(0xFFA99B88);
   static const line = Color(0xFF3A2F31);
+  static const heldFinger = Color(0xFF116549);
+  static const movingFinger = Color(0xFFAA430A);
 
   // Rosso degli appunti di bassi (caldo, in tono col legno).
   static const bassRed = Color(0xFFE06A55);

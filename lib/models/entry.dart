@@ -25,6 +25,14 @@ class Entry {
   bool run;
   bool bracketed = false;
 
+  /// Sigla armonica indipendente dalle note effettivamente suonate.
+  String? harmony;
+
+  /// Nel cantato ogni accordo porta il testo fino alla sigla successiva.
+  /// Anche un prefisso vuoto identifica il primo accordo di un verso.
+  String? lyric;
+  String? leadIn;
+
   /// Etichetta di testo (voce senza note): sottotitolo di sezione.
   String? label;
 
@@ -214,6 +222,9 @@ class Entry {
         if (run) 'r': true,
         if (flats.isNotEmpty) 'flats': (flats.toList()..sort()),
         if (bracketed) 'chord': true,
+        if (harmony != null) 'harmony': harmony,
+        if (lyric != null) 'lyric': lyric,
+        if (leadIn != null) 'leadIn': leadIn,
         if (label != null) 't': label,
         if (basses.isNotEmpty) ...{
           'b': basses,
@@ -242,5 +253,8 @@ class Entry {
               (k, v) => MapEntry(int.parse(k as String), v as int),
             ) ??
             {},
-      )..flats = ((j['flats'] as List?) ?? const []).whereType<int>().toSet();
+      )..harmony = j['harmony'] as String?
+       ..lyric = j['lyric'] as String?
+       ..leadIn = j['leadIn'] as String?
+       ..flats = ((j['flats'] as List?) ?? const []).whereType<int>().toSet();
 }

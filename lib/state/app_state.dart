@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/synth.dart';
+import '../chord_flow/arrangement.dart';
 import '../l10n/strings.dart';
 import '../models/entry.dart';
 import '../models/notation.dart';
@@ -295,6 +296,12 @@ class AppState extends ChangeNotifier {
   /// Note da evidenziare sui tasti.
   Set<int> get highlightedMidis => _activeEntry?.midis.toSet() ?? const {};
 
+  Map<int, bool> get heldFingers {
+    final i = isPlaying ? playingIndex : targetIndex;
+    if (i == null || i < 1 || i >= sequence.length) return const {};
+    return stationaryFingers(sequence[i - 1], sequence[i]);
+  }
+
   Map<int, List<int>> get runPositions {
     final entry = _activeEntry;
     if (entry == null || !entry.run) return const {};
@@ -414,6 +421,39 @@ class AppState extends ChangeNotifier {
     writeScoreEntry(Entry.single(midi));
   }
 
+  void previewChord(Entry entry) {
+    if (audioOn) _playEntrySound(entry);
+  }
+
+  void applyArrangement(Arrangement edit) {
+    final start = edit.start;
+    final end = start + edit.melody.length;
+    if (edit.melody.isEmpty || start < 0 || start > sequence.length ||
+        (!edit.insert && end > sequence.length)) return;
+    if (isPlaying) stopPlayback();
+    if (edit.insert) {
+      sequence.insertAll(start, edit.melody);
+      for (var i = start; i < end; i++) {
+        _bassAnchorsOnInsert(i);
+      }
+    } else {
+      sequence.setRange(start, end, edit.melody);
+    }
+    for (final group in edit.bass) {
+      if (!bassSeq.any((other) => other.anchorStart < group.anchorEnd &&
+          other.anchorEnd > group.anchorStart)) {
+        bassSeq.add(group);
+      }
+    }
+    bassSeq.sort((a, b) => a.anchorStart.compareTo(b.anchorStart));
+    bassMode = false;
+    selectedBass = bassFocusIdx = bassSelStart = bassSelEnd = null;
+    final firstNote = edit.melody.indexWhere((e) => e.midis.isNotEmpty);
+    selected = firstNote < 0 ? start : start + firstNote;
+    focusMidi = targetEntry?.midis.lastOrNull;
+    _commit();
+  }
+
   void writeScoreEntry(Entry entry, {int? replaceIndex, int? insertIndex, bool breakAfter = false}) {
     assert(replaceIndex == null || insertIndex == null);
     // Inserisce SUBITO DOPO la voce bersaglio (default = ultima), così si
@@ -424,6 +464,14 @@ class AppState extends ChangeNotifier {
       sequence.insert(insertAt, entry);
       _bassAnchorsOnInsert(insertAt);
     } else {
+      final original = sequence[replaceIndex];
+      if (entry.midis.isNotEmpty && original.midis.isNotEmpty) {
+        entry.harmony ??= original.harmony;
+        entry.lyric ??= original.lyric;
+        entry.leadIn ??= original.leadIn;
+      } else if (entry.isText && original.isText) {
+        entry.lyric = original.lyric;
+      }
       sequence[replaceIndex] = entry;
     }
     selected = insertAt;

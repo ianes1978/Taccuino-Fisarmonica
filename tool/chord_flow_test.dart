@@ -1,0 +1,229 @@
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import '../lib/chord_flow/arrangement.dart';
+import '../lib/chord_flow/sheet.dart';
+import '../lib/chord_flow/theory.dart';
+import '../lib/models/entry.dart';
+import '../lib/models/notation.dart';
+import '../lib/models/saved_song.dart';
+import '../lib/services/song_pdf.dart';
+import '../lib/state/app_state.dart';
+import '../lib/widgets/desktop_score.dart';
+
+class _ChordPicker extends FilePicker {
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = false,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async {
+    final bytes = utf8.encode('{title: Cantato}\nA [C]la [G7]la');
+    if (!withData || !allowedExtensions!.contains('cho')) return null;
+    return FilePickerResult(
+        [PlatformFile(name: 'prova.cho', size: bytes.length, bytes: bytes)]);
+  }
+}
+
+void main() {
+  test('Rivolti, vincoli e grafia sul manuale Si3-Do6', () {
+    final sheet = FlowSheet.progression('C Am | Dm, G7 C');
+    final entries = sheet.arrange({
+      0: [60, 64, 67]
+    });
+    expect(entries.first.midis, [60, 64, 67]);
+    expect(entries.first.fingers, {60: 1, 64: 3, 67: 5});
+    expect(entries.map((e) => e.harmony), ['C', 'Am', 'Dm', 'G7', 'C']);
+    for (final (i, e) in entries.indexed) {
+      expect(e.midis.every((v) => v >= 59 && v <= 84), isTrue);
+      expect(e.midis.map((v) => v % 12),
+          unorderedEquals(sheet.chords[i].pitchClasses));
+    }
+    expect(parseChord('Sibm')!.pitchClasses, parseChord('A#m')!.pitchClasses);
+    expect(parseChord('B7')!.root, 11);
+    expect(parseChord('C7M')!.symbol, 'Cmaj7');
+    expect(bassSuggestion(parseChord('F/A')!, 1).basses, [21, 29]);
+    expect(
+        formatEntry(voicedEntry(parseChord('C7')!, [60, 64, 67, 70]),
+            italian: false),
+        contains('Bb4'));
+    expect(stationaryFingers(entries.first, entries.first),
+        {60: true, 64: true, 67: true});
+    expect(() => FlowSheet.chordPro('[C]x [X]y'), throwsFormatException);
+    expect(() => FlowSheet.chordPro('[C]x [D'), throwsFormatException);
+    final repeated =
+        FlowSheet.chordPro('{soc}\n[C]la\n{eoc}\n{chorus}').arrange({});
+    expect(repeated.map((e) => e.harmony), [null, 'C', null, 'C']);
+    expect(repeated.last.lyric, 'la');
+  });
+
+  test(
+      'Nota al canto, dita e durata sono vincoli. Le altre voci restano singole',
+      () {
+    final original = parseScoreEntry('Bb4(5-4)--')!;
+    final result = harmonizedNote(original, parseChord('Eb')!)!;
+    expect(result.midis, [63, 67, 70]);
+    expect(formatEntry(result, italian: false), '[Eb4(1) G4(3) Bb4(5-4)]--');
+    expect(original.midis, [70]);
+    for (final source in ['B3', 'C4', 'D5', '{C5 G4 C5}', '[G4 C5]']) {
+      expect(
+          harmonizedNote(parseScoreEntry(source)!, parseChord('C')!), isNull);
+    }
+  });
+
+  test('Testo, prefisso, ripetizioni e bersagli PDF anche su pagine successive',
+      () async {
+    final input = '{title: Prova}\n' + 'A [C]pas[C]si, [F/A]sì\n[G7][C]\n' * 12;
+    final entries = FlowSheet.chordPro(input).arrange({});
+    expect(entries[1].leadIn, 'A ');
+    expect(entries[1].lyric, 'pas');
+    expect(entries[2].leadIn, isNull);
+    expect(entries[2].harmony, 'C');
+    expect(entries[3].lyric, 'sì');
+    expect(entries[4].leadIn, '');
+    final regions = <ScoreRegion>[];
+    await buildSongPdf(
+        entries: entries,
+        bassEntries: [],
+        heading: 'Prova',
+        italian: false,
+        language: 'it',
+        regions: regions);
+    expect(regions.map((r) => r.index),
+        orderedEquals(Iterable.generate(entries.length)));
+    expect(regions.last.page, greaterThan(0));
+    for (final r in regions) {
+      expect(r.w, greaterThan(0));
+      expect(r.h, greaterThan(0));
+      expect(r.x + r.w, lessThanOrEqualTo(1));
+      expect(r.y + r.h, lessThanOrEqualTo(1));
+    }
+  });
+
+  // La rasterizzazione asincrona dello spartito lascia lo spinner attivo
+  // nel test. Avanza solo il tempo di apertura/chiusura del dialogo.
+  Future<void> animate(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+  }
+
+  Future<AppState> open(WidgetTester tester) async {
+    final state = AppState()
+      ..audioOn = false
+      ..uiLang = 'it';
+    state.loadSong(SavedSong(name: 'Prova', savedAt: '', entries: [
+      Entry.single(67, len: 2),
+      Entry.single(69),
+      Entry.run([67, 69, 67])
+    ], bassEntries: [
+      Entry.bass([21], anchorStart: 2)
+    ]));
+    state.selectEntry(0);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: AnimatedBuilder(
+                animation: state,
+                builder: (_, __) => DesktopScore(
+                    editor: const SizedBox(),
+                    state: state,
+                    revision: state.documentRevision,
+                    title: 'Test',
+                    onSave: () {},
+                    onSaveAs: () {})))));
+    await tester.tap(find.text('Chord Flow'));
+    await animate(tester);
+    return state;
+  }
+
+  testWidgets('L’armonizzazione è facoltativa e si annulla insieme ai bassi',
+      (tester) async {
+    final state = await open(tester);
+    await tester.enterText(find.byType(TextField).first, 'C');
+    await animate(tester);
+    expect(state.canUndo, isFalse);
+    await tester.tap(find.byIcon(Icons.add));
+    await animate(tester);
+    await tester.tap(find.text('Armonizza'));
+    await animate(tester);
+    expect(state.sequence.first.midis, [67]);
+    await tester.tap(find.text('Applica'));
+    await animate(tester);
+    expect(state.sequence.first.midis, [60, 64, 67]);
+    expect(state.sequence.first.len, 2);
+    expect(state.sequence[1].midis, [69]);
+    expect(state.bassSeq.first.anchorSpan, 2);
+    expect(state.hasUnsavedChanges, isTrue);
+    state.undo();
+    expect(state.sequence.first.midis, [67]);
+    expect(state.hasUnsavedChanges, isFalse);
+    expect(state.bassSeq.length, 1);
+    state.redo();
+    expect(state.sequence.first.harmony, 'C');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'Giro con titolo, accordi ripetuti e bassi. Annulla tutto in un passo',
+      (tester) async {
+    final state = await open(tester);
+    await tester.tap(find.text('Nuovo giro'));
+    await animate(tester);
+    await tester.enterText(find.byType(TextField).first, 'C Am F F');
+    await tester.enterText(find.byType(TextField).last, 'Parte B');
+    await animate(tester);
+    await tester.tap(find.text('Inserisci'));
+    await animate(tester);
+    expect(state.sequence[1].label, 'Parte B');
+    expect(state.sequence[2].harmony, 'C');
+    expect(state.bassSeq.map((b) => b.anchorStart), [2, 3, 4, 5, 7]);
+    state.undo();
+    expect(state.hasUnsavedChanges, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'Importazione ChordPro inserita dopo la selezione, modifica, salvataggio e riapertura',
+      (tester) async {
+    FilePicker.platform = _ChordPicker();
+    final state = await open(tester);
+    await tester.tap(find.text('Cantato · ChordPro'));
+    await animate(tester);
+    await tester.tap(find.text('Importa file ChordPro'));
+    await animate(tester);
+    await tester.tap(find.text('Inserisci'));
+    await animate(tester);
+    expect(state.sequence[1].label, 'Cantato');
+    expect(state.sequence[2].lyric, 'la ');
+    expect(state.sequence[2].leadIn, 'A ');
+    expect(state.bassSeq.single.anchorStart, 5);
+    expect(state.sequence.last.run, isTrue);
+    state.undo();
+    expect(state.sequence.length, 3);
+    expect(state.bassSeq.single.anchorStart, 2);
+    state.redo();
+    await animate(tester);
+    await tester.tap(find.text('Chord Flow'));
+    await animate(tester);
+    await tester.enterText(find.byType(TextField).last, 'testo ');
+    await animate(tester);
+    await tester.tap(find.text('Applica'));
+    await animate(tester);
+    state.saveCurrentAs('Prova');
+    state.loadSong(SavedSong.fromJson(state.songs.single.toJson()));
+    expect(state.sequence[2].lyric, 'testo ');
+    expect(state.sequence[2].harmony, 'C');
+    expect(state.sequence[3].harmony, 'G7');
+    await tester.pumpWidget(const SizedBox());
+  });
+}

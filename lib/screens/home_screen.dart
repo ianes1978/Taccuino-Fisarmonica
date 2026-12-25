@@ -48,6 +48,7 @@ class HomeScreen extends StatelessWidget {
                 },
                 highlightedMidis: state.highlightedMidis,
                 runPositions: state.runPositions,
+                heldFingers: wide ? state.heldFingers : const {},
                 focusMidi: state.keyboardFocusMidi,
                 fingers: state.highlightedFingers,
                 fingers2: state.highlightedFingers2,

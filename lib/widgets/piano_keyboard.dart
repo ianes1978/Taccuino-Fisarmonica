@@ -15,6 +15,7 @@ class PianoKeyboard extends StatefulWidget {
   /// Note evidenziate (voce selezionata o in riproduzione).
   final Set<int> highlightedMidis;
   final Map<int, List<int>> runPositions;
+  final Map<int, bool> heldFingers;
 
   /// Nota a fuoco, marcata più forte delle altre evidenziate.
   final int? focusMidi;
@@ -32,6 +33,7 @@ class PianoKeyboard extends StatefulWidget {
     this.adjustableHeight = false,
     this.highlightedMidis = const {},
     this.runPositions = const {},
+    this.heldFingers = const {},
     this.focusMidi,
     this.fingers = const {},
     this.fingers2 = const {},
@@ -228,7 +230,7 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
               ? _runLabel(midi, small: false)
               : Row(
             children: [
-              _fingerOnKey(finger, finger2, small: false),
+              _fingerOnKey(finger, finger2, small: false, held: widget.heldFingers[midi]),
               if (!widget.adjustableHeight) const Spacer(),
               _keyLabel(
                 midi,
@@ -304,7 +306,7 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
                 ? _runLabel(midi, small: true)
                 : Row(
               children: [
-                _fingerOnKey(finger, finger2, small: true),
+                _fingerOnKey(finger, finger2, small: true, held: widget.heldFingers[midi]),
                 Expanded(child: FittedBox(alignment: Alignment.centerRight,
                   fit: BoxFit.scaleDown, child: _keyLabel(
                   midi,
@@ -364,7 +366,7 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
   }
 
   /// Pallino col dito (o sostituzione 3-1), mostrato sul tasto evidenziato.
-  Widget _fingerOnKey(int? finger, int? finger2, {required bool small}) {
+  Widget _fingerOnKey(int? finger, int? finger2, {required bool small, bool? held}) {
     if (finger == null) return const SizedBox.shrink();
     final d = small ? 17.0 : 22.0;
     final label = finger2 == null ? '$finger' : '$finger-$finger2';
@@ -374,7 +376,11 @@ class _PianoKeyboardState extends State<PianoKeyboard> {
       padding: EdgeInsets.symmetric(horizontal: small ? 3 : 4),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: Palette.brassDeep,
+        color: switch (held) {
+          true => Palette.heldFinger,
+          false => Palette.movingFinger,
+          null => Palette.brassDeep,
+        },
         borderRadius: BorderRadius.circular(d / 2),
         border: Border.all(color: Palette.ivory, width: 1.5),
       ),

@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../models/entry.dart';
 import '../models/notation.dart';
 import 'song_pdf_key_maps.dart';
+import 'song_pdf_vocal.dart';
 
 /// Posizione effettiva sulla pagina PDF, in frazioni della pagina dall'alto.
 typedef ScoreRegion = ({
@@ -173,13 +174,21 @@ Future<Uint8List> buildSongPdf({
         );
       }
     }
+    final hasHarmony = line.any((t) => entries[t.$1].harmony != null);
     final melody = pw.Row(
       mainAxisSize: pw.MainAxisSize.min,
       children: [
         for (var k = 0; k < line.length; k++)
           pw.Padding(
             padding: pw.EdgeInsets.only(right: k == line.length - 1 ? 0 : gap),
-            child: mark(pw.SizedBox(width: line[k].$3, child: token(line[k].$2)), line[k].$1),
+            child: mark(pw.SizedBox(width: line[k].$3,
+              child: hasHarmony ? pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.SizedBox(height: 16, child: pw.Text(entries[line[k].$1].harmony ?? '',
+                    style: pw.TextStyle(font: monoBold, fontSize: 12))),
+                  token(line[k].$2),
+                ]) : token(line[k].$2)), line[k].$1),
           ),
       ],
     );
@@ -215,6 +224,24 @@ Future<Uint8List> buildSongPdf({
 
   for (var i = 0; i < entries.length; i++) {
     final e = entries[i];
+    if (e.lyric != null && !e.isLineBreak) {
+      flushLine();
+      if (e.isText) {
+        body.add(mark(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 6),
+          child: pw.Text(e.label!, style: pw.TextStyle(font: mono, fontSize: 12))), i));
+        continue;
+      }
+      if (e.harmony != null) {
+        var end = i + 1;
+        while (end < entries.length && entries[end].lyric != null &&
+            entries[end].leadIn == null && entries[end].harmony != null) {
+          end++;
+        }
+        body.addAll(vocalLine(entries, i, end, avail, mark));
+        i = end - 1;
+        continue;
+      }
+    }
     if (e.isLineBreak) {
       flushLine();
       final blank = i == entries.length - 1 || entries[i + 1].isLineBreak;
@@ -242,7 +269,7 @@ Future<Uint8List> buildSongPdf({
       continue;
     }
     final text = e.isBass ? giro(e) : formatEntry(e, italian: italian);
-    final estimatedWidth = tokenW(text);
+    final estimatedWidth = tokenW((e.harmony?.length ?? 0) > text.length ? e.harmony! : text);
     final w = estimatedWidth > avail ? avail : estimatedWidth;
     if (line.isNotEmpty && lineW + gap + w > avail) flushLine();
     lineW = line.isEmpty ? w : lineW + gap + w;
