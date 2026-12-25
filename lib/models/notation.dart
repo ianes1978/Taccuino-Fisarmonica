@@ -1,5 +1,7 @@
 import 'entry.dart';
 
+enum VocalLayout { detailed, grouped, symbols }
+
 /// Range della tastiera: Si3 (B3, MIDI 59) .. Do6 (C6, MIDI 84).
 /// Vista fisarmonica: la più grave (B3) è in cima, la più acuta (C6) in fondo.
 const int kLowMidi = 59;

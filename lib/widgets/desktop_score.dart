@@ -17,20 +17,24 @@ import '../models/notation.dart';
 import 'text_prompt.dart';
 import 'score_entry_editor.dart';
 import 'score_gaps.dart';
+import 'score_print.dart';
 import '../services/song_pdf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 
 typedef _Document = ({
-  List<Entry> melody, List<Entry> bass, String title, bool italian, String language
+  List<Entry> melody, List<Entry> bass, String title, bool italian, String language,
+  VocalLayout vocalLayout
 });
 
-typedef _Rendered = ({Uint8List bytes, List<ScoreRegion> regions});
+typedef _Rendered = ({Uint8List bytes, List<ScoreRegion> regions, List<ScoreRegion> diagrams});
 Future<_Rendered> _render(_Document song) async {
   final regions = <ScoreRegion>[];
+  final diagrams = <ScoreRegion>[];
   final bytes = await buildSongPdf(entries: song.melody, bassEntries: song.bass,
+      vocalLayout:song.vocalLayout, diagramRegions:diagrams,
       heading: song.title, italian: song.italian, language: song.language, regions: regions);
-  return (bytes: bytes, regions: regions);
+  return (bytes: bytes, regions: regions, diagrams:diagrams);
 }
 
 class DesktopScore extends StatefulWidget {
@@ -51,7 +55,46 @@ class _DesktopScoreState extends State<DesktopScore> {
   double _editorFraction = .46;
   Timer? _refresh;
   List<Uint8List> _pages = [];
+  Uint8List? _pdf;
+  int? _printRevision;
   List<ScoreRegion> _regions = [];
+  List<ScoreRegion> _diagrams = [];
+  bool _scoreOnly = false;
+  int? _columnChoice;
+
+  int _maxColumns(double width) => (width / 175).floor().clamp(1, 8);
+  int _columns(double width) =>
+      (_columnChoice ?? (width / 550).floor()).clamp(1, _maxColumns(width));
+
+  double _rowExtent(double width) {
+    final columns = _columns(width);
+    final w = (width - 20 - (columns - 1) * 12) / columns;
+    return w * PdfPageFormat.a4.height / PdfPageFormat.a4.width + 12;
+  }
+
+  int _firstPage(double width) {
+    if (_pages.isEmpty || !_scroll.hasClients) return 0;
+    final row = ((_scroll.offset + 2) / _rowExtent(width)).floor();
+    return (row * _columns(width)).clamp(0, _pages.length - 1);
+  }
+
+  void _goToPage(int page) {
+    final box = _sheet.currentContext?.findRenderObject() as RenderBox?;
+    if (!mounted || !_scroll.hasClients || box == null || _pages.isEmpty) return;
+    final width = box.size.width;
+    final row = page.clamp(0, _pages.length - 1) ~/ _columns(width);
+    _scroll.jumpTo((row * _rowExtent(width)).clamp(0.0, _scroll.position.maxScrollExtent));
+  }
+
+  void _resizeView(double width, VoidCallback change) {
+    final page = _firstPage(width);
+    setState(change);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _goToPage(page);
+      if (_writing) _reveal();
+    });
+  }
   int _generation = 0;
   bool _ready = false;
   bool _failed = false;
@@ -156,7 +199,7 @@ class _DesktopScoreState extends State<DesktopScore> {
     final sheet = _sheet.currentContext?.findRenderObject() as RenderBox?;
     if (sheet == null || _pages.isEmpty || !_ready) return;
     final p = sheet.globalToLocal(position);
-    final columns = sheet.size.width >= 1100 ? 2 : 1;
+    final columns = _columns(sheet.size.width);
     final w = (sheet.size.width - 20 - (columns - 1) * 12) / columns;
     final h = w * PdfPageFormat.a4.height / PdfPageFormat.a4.width;
     final y = p.dy + (_scroll.hasClients ? _scroll.offset : 0) - 10;
@@ -406,7 +449,7 @@ class _DesktopScoreState extends State<DesktopScore> {
   }
 
   ({Rect rect, double scale}) _fieldGeometry(double width, {({int page, Rect rect})? at}) {
-    final columns = width >= 1100 ? 2 : 1;
+    final columns = _columns(width);
     final w = (width - 20 - (columns - 1) * 12) / columns;
     final h = w * PdfPageFormat.a4.height / PdfPageFormat.a4.width;
     final anchor = at ?? _anchor();
@@ -513,6 +556,20 @@ class _DesktopScoreState extends State<DesktopScore> {
       ]))));
   }
 
+  void _printPreview() {
+    if (!_applyBass() || !_finish() || widget.state.isEmpty || _failed) return;
+    final revision = widget.state.documentRevision;
+    if (!_ready || revision != widget.revision) {
+      _printRevision = revision;
+      return;
+    }
+    final preview = ScorePrint(
+      bytes: _pdf!, pages: _pages, title: widget.title,
+      language: resolveLanguageCode(widget.state.uiLang),
+    );
+    showDialog<void>(context: context, builder: (_) => preview);
+  }
+
   void _schedule() {
     final generation = ++_generation;
     _edgeScroll?.cancel();
@@ -521,16 +578,20 @@ class _DesktopScoreState extends State<DesktopScore> {
     _hover.value = null;
     _refresh?.cancel();
     _ready = false;
+    _pdf = null;
     _failed = false;
     if (widget.state.isEmpty) {
+      _printRevision = null;
       _pages = [];
       _regions = [];
+      _diagrams = [];
       return;
     }
     _refresh = Timer(const Duration(milliseconds: 150), () async {
       final state = widget.state;
       try {
         final result = await compute(_render, (melody: state.sequence, bass: state.bassSeq,
+          vocalLayout:state.vocalLayout,
           title: widget.title, italian: state.italian, language: resolveLanguageCode(state.uiLang)));
         if (!mounted || generation != _generation) return;
         final pages = <Uint8List>[];
@@ -540,10 +601,17 @@ class _DesktopScoreState extends State<DesktopScore> {
         }
         if (!mounted || generation != _generation) return;
         setState(() {
+          _pdf = result.bytes;
           _pages = pages;
           _regions = result.regions;
+          _diagrams = result.diagrams;
           _ready = true;
         });
+        final printRevision = _printRevision;
+        _printRevision = null;
+        if (printRevision == widget.revision && printRevision == state.documentRevision) {
+          _printPreview();
+        }
         final target = _revealChord;
         _revealChord = null;
         if (_writing || target != null) {
@@ -681,7 +749,7 @@ class _DesktopScoreState extends State<DesktopScore> {
     final end = pending?.$2 ?? (state.bassMode ? state.bassSelEnd : null);
     return ColoredBox(color: Colors.white, child: Stack(fit: StackFit.expand, children: [
       Image.memory(_pages[index], fit: BoxFit.fill, gaplessPlayback: true),
-      if (_ready) for (final hit in pageRegions)
+      if (_ready) for (final hit in pageRegions.followedBy(_diagrams.where((r) => r.page == index)))
         Positioned(left: hit.x * box.maxWidth, top: hit.y * box.maxHeight,
           width: hit.w * box.maxWidth, height: hit.h * box.maxHeight,
           child: MouseRegion(cursor: SystemMouseCursors.click,
@@ -793,6 +861,91 @@ class _DesktopScoreState extends State<DesktopScore> {
     }
   }
 
+  Widget _viewControls(double width) {
+    final state = widget.state;
+    final columns = _columns(width);
+    final language = resolveLanguageCode(state.uiLang);
+    String tr(String it, String en, String pt) =>
+        language == 'it' ? it : language == 'pt' ? pt : en;
+    final layoutLabels = {
+      VocalLayout.grouped: tr('Tastiere a fine blocco', 'Keyboards by section', 'Teclados por seção'),
+      VocalLayout.symbols: tr('Solo sigle e testo', 'Chords and lyrics only', 'Apenas cifras e letra'),
+      VocalLayout.detailed: tr('Tastiere per verso', 'Keyboards per line', 'Teclados por verso'),
+    };
+    void zoom(int? n) => _resizeView(width, () => _columnChoice = n);
+    return TextFieldTapRegion(child: Wrap(crossAxisAlignment:WrapCrossAlignment.center, children: [
+      IconButton(
+        tooltip: '${tr("Anteprima di stampa", "Print preview", "Prévia de impressão")} (Ctrl+P)',
+        icon: const Icon(Icons.print_outlined),
+        onPressed: state.isEmpty || _failed ? null : _printPreview),
+      IconButton(
+        tooltip: _scoreOnly ? tr('Mostra fisarmonica','Show accordion','Mostrar acordeão')
+            : tr('Solo spartito','Score only','Só partitura'),
+        icon: Icon(_scoreOnly ? Icons.fullscreen_exit : Icons.fullscreen),
+        onPressed: () => _resizeView(width, () => _scoreOnly = !_scoreOnly)),
+      Row(mainAxisSize:MainAxisSize.min,children:[
+        IconButton(icon:const Icon(Icons.zoom_out),
+          tooltip:tr('Più pagine affiancate','More pages across','Mais páginas lado a lado'),
+          onPressed:columns < _maxColumns(width) ? () => zoom(columns+1) : null),
+        PopupMenuButton<int>(
+          tooltip: tr('Pagine affiancate','Pages across','Páginas lado a lado'),
+          initialValue:_columnChoice ?? 0,
+          onSelected:(v)=>zoom(v == 0 ? null : v),
+          itemBuilder:(_)=>[
+            PopupMenuItem(value:0,child:Text(tr('Automatico','Automatic','Automático'))),
+            for(var i=1;i<=_maxColumns(width);i++)
+              PopupMenuItem(value:i,child:Text('$i ×')),
+          ],
+          child:Row(mainAxisSize:MainAxisSize.min, children:[
+            const Icon(Icons.view_column_outlined,size:18),
+            Text(' $columns'), const Icon(Icons.arrow_drop_down,size:18),
+          ])),
+        IconButton(icon:const Icon(Icons.zoom_in),
+          tooltip:tr('Ingrandisci pagine','Larger pages','Ampliar páginas'),
+          onPressed:columns > 1 ? () => zoom(columns-1) : null),
+      ]),
+      if (_pages.length > 1)
+        AnimatedBuilder(animation:_scroll,builder:(context,_) {
+          final first = _firstPage(width);
+          return PopupMenuButton<int>(
+            tooltip:tr('Vai a pagina','Go to page','Ir para a página'),
+            onSelected:_goToPage,
+            itemBuilder:(_)=>[
+              for(var i=0;i<_pages.length;i++)
+                PopupMenuItem(value:i,child:Text('${tr("Pagina","Page","Página")} ${i+1}')),
+            ],
+            child:Padding(padding:const EdgeInsets.symmetric(horizontal:6,vertical:8),
+              child: Text('${first+1} / ${_pages.length} ▾')),
+          );
+        }),
+      if (state.sequence.any((e)=>e.lyric!=null && e.harmony!=null))
+        PopupMenuButton<VocalLayout>(
+          tooltip:tr('Cantato e PDF','Vocals and PDF','Voz e PDF'),
+          initialValue:state.vocalLayout,
+          onSelected:(value){
+            if (value == state.vocalLayout) return;
+            final page = _firstPage(width);
+            final current = _regions.where((r)=>!r.bass && r.page==page).firstOrNull;
+            _revealChord = current?.index;
+            setState((){
+              state.vocalLayout = value;
+              _schedule();
+            });
+          },
+          itemBuilder:(_)=>[
+            for(final option in layoutLabels.entries)
+              PopupMenuItem(value:option.key,child:Text(option.value)),
+          ],
+          child: Padding(padding:const EdgeInsets.symmetric(vertical:8,horizontal:6),
+            child: Row(mainAxisSize:MainAxisSize.min,children:[
+              const Icon(Icons.piano_outlined,size:18,color:Palette.brass),
+              Text(' ${layoutLabels[state.vocalLayout]}'),
+              const Icon(Icons.arrow_drop_down,size:18),
+            ])),
+        ),
+    ]));
+  }
+
   @override
   void dispose() {
     _bassFocus.dispose();
@@ -813,14 +966,16 @@ class _DesktopScoreState extends State<DesktopScore> {
     final editorWidth = (width * _editorFraction).clamp(470.0, width - 330);
     final state = widget.state;
     return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyP, control: true): _printPreview,
       if (!_writing && state.bassMode && state.hasBassRange)
         const SingleActivator(LogicalKeyboardKey.enter): () => _applyBass(finish: true),
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true): state.undo,
       const SingleActivator(LogicalKeyboardKey.keyY, control: true): state.redo,
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): state.redo,
     }, child: Focus(child: Row(children: [
-      SizedBox(width: editorWidth, child: widget.editor),
-      MouseRegion(cursor: SystemMouseCursors.resizeColumn,
+      Visibility(visible: !_scoreOnly, maintainState:true,
+        child:SizedBox(width: editorWidth, child: widget.editor)),
+      if (!_scoreOnly) MouseRegion(cursor: SystemMouseCursors.resizeColumn,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onHorizontalDragUpdate: (event) => setState(() {
@@ -852,6 +1007,8 @@ class _DesktopScoreState extends State<DesktopScore> {
               icon: const Icon(Icons.save_outlined), label: Text(widget.state.tr.save)),
             TextButton(onPressed: !_draftChanged && widget.state.isEmpty && widget.state.loadedName == null
                 ? null : () { if (_applyBass() && _finish()) widget.onSaveAs(); }, child: Text(widget.state.tr.menuSaveAs)),
+            if (_pages.isNotEmpty || _scoreOnly)
+              _viewControls(_scoreOnly ? width : width - editorWidth - 12),
           ])),
         Expanded(child: Focus(focusNode: _scoreFocus, autofocus: true, onKeyEvent: _sheetKey,
           child: LayoutBuilder(key: _sheet, builder: (context, pane) {
@@ -870,7 +1027,7 @@ class _DesktopScoreState extends State<DesktopScore> {
                 else if (_pages.isEmpty) const Center(child: CircularProgressIndicator())
                 else GridView.builder(controller: _scroll, padding: const EdgeInsets.all(10),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: pane.maxWidth >= 1100 ? 2 : 1,
+                    crossAxisCount: _columns(pane.maxWidth),
                     childAspectRatio: PdfPageFormat.a4.width / PdfPageFormat.a4.height,
                     mainAxisSpacing: 12, crossAxisSpacing: 12),
                   itemCount: _pages.length, itemBuilder: (_, index) => _page(index)),

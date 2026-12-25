@@ -4,13 +4,15 @@ import 'package:pdf/widgets.dart' as pw;
 import '../models/entry.dart';
 import '../models/notation.dart';
 
-/// Una riga recita il testo senza interrompere le parole tra due sigle.
-/// Le tastiere sotto la frase sono gli stessi bersagli cliccabili dello spartito.
-List<pw.Widget> vocalLine(List<Entry> entries, int start, int end,
-    double available, pw.Widget Function(pw.Widget child, int index) mark) {
+/// Gli indici si riferiscono alla riga stampata, anche quando un verso va a capo.
+typedef VocalRow = ({pw.Widget widget, List<int> chords});
+
+List<VocalRow> vocalLine(List<Entry> entries, int start, int end,
+    double available, pw.Widget Function(pw.Widget child, int index) mark,
+    {required bool compact}) {
   final regular = pw.Font.courier();
   final bold = pw.Font.courierBold();
-  final result = <pw.Widget>[];
+  final result = <VocalRow>[];
   const charWidth = 7.2;
   final columns = (available / charWidth).floor();
   final lyrics = StringBuffer(entries[start].leadIn ?? '');
@@ -46,7 +48,7 @@ List<pw.Widget> vocalLine(List<Entry> entries, int start, int end,
     }
     final part = text.substring(offset, stop);
     final verse = <pw.Widget>[];
-    if (part.trim().isNotEmpty) {
+    if (part.trim().isNotEmpty || (compact && row.isNotEmpty)) {
       verse.add(
           pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         if (row.isNotEmpty)
@@ -58,34 +60,125 @@ List<pw.Widget> vocalLine(List<Entry> entries, int start, int end,
                   pw.Positioned(
                       left: x * charWidth,
                       top: 0,
-                      child: pw.Text(entries[i].harmony!,
-                          style: pw.TextStyle(font: bold, fontSize: 12))),
+                      child: compact
+                          ? mark(
+                              pw.SizedBox(
+                                  height: 15,
+                                  width: entries[i].harmony!.length * charWidth,
+                                  child: pw.Text(entries[i].harmony!,
+                                      style: pw.TextStyle(
+                                          font: bold, fontSize: 12))),
+                              i)
+                          : pw.Text(entries[i].harmony!,
+                              style: pw.TextStyle(font: bold, fontSize: 12))),
               ])),
-        pw.Text(part, style: pw.TextStyle(font: regular, fontSize: 12)),
-        pw.SizedBox(height: 4),
+        if (part.isNotEmpty)
+          pw.Text(part, style: pw.TextStyle(font: regular, fontSize: 12)),
+        pw.SizedBox(height: compact ? 2 : 4),
       ]));
     }
-    for (var j = 0; j < row.length; j += 4) {
-      verse.add(pw.Padding(
-          padding: const pw.EdgeInsets.only(bottom: 10),
-          child: pw.Row(children: [
-            for (final (_, i) in row.skip(j).take(4))
-              pw.SizedBox(
-                  width: available / 4,
-                  child: pw.Align(
-                      alignment: pw.Alignment.centerLeft,
-                      child: mark(_diagram(entries[i]), i))),
-          ])));
-    }
+    final chords = [for (final item in row) item.$2];
+    if (!compact) verse.addAll(diagramRows(entries, chords, available, mark));
     if (verse.isNotEmpty) {
-      result.add(pw.Container(
-          child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: verse)));
+      result.add((
+        chords: chords,
+        widget: pw.Container(
+            child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: verse))
+      ));
     }
     offset = stop;
   }
   return result;
+}
+
+/// Chiude il gruppo di tastiere sia al cambio di sezione sia prima di
+/// voltare pagina. Misura le righe con gli stessi caratteri del PDF finale.
+List<pw.Widget> groupVocalPages({
+  required pw.Context context,
+  required List<Entry> entries,
+  required List<pw.Widget> body,
+  required Map<pw.Widget, List<int>> vocalRows,
+  required Set<pw.Widget> headings,
+  required double width,
+  required double height,
+  required pw.Widget Function(pw.Widget child, int index) mark,
+}) {
+  final constraints = pw.BoxConstraints(maxWidth: width);
+  double measure(pw.Widget w) =>
+      pw.Widget.measure(w, context: context, constraints: constraints).y;
+  final heights = body.map(measure).toList();
+  final result = <pw.Widget>[];
+  final positions = <String, int>{};
+  var free = height;
+  double? rowHeight;
+
+  Map<String, int> unique(List<int> indices) {
+    final keys = <String, int>{};
+    for (final i in indices) {
+      final e = entries[i];
+      final key = '${e.harmony} ${e.midis} ${e.midis.map(e.fingerOf)}';
+      keys.putIfAbsent(key, () => i);
+    }
+    return keys;
+  }
+
+  double reserve(Map<String, int> chords) {
+    if (chords.isEmpty) return 0;
+    rowHeight ??=
+        measure(diagramRows(entries, [chords.values.first], width, mark).first);
+    return ((chords.length + 3) ~/ 4) * rowHeight!;
+  }
+
+  void closeGroup() {
+    if (positions.isEmpty) return;
+    result.addAll(diagramRows(entries, positions.values.toList(), width, mark));
+    free -= reserve(positions);
+    positions.clear();
+  }
+
+  for (var i = 0; i < body.length; i++) {
+    final row = body[i];
+    final indices = vocalRows[row];
+    if (indices == null) closeGroup();
+    final current = unique(indices ?? const []);
+    var required = heights[i] + reserve({...positions, ...current});
+    // Evita di lasciare il titolo da solo in fondo alla pagina.
+    if (headings.contains(row) && i + 1 < body.length) {
+      final next = vocalRows[body[i + 1]];
+      required += heights[i + 1] + (next == null ? 0 : reserve(unique(next)));
+    }
+    if (required > free && free < height) {
+      closeGroup();
+      result.add(pw.NewPage());
+      free = height;
+    }
+    result.add(row);
+    free -= heights[i];
+    current.forEach((key, index) => positions.putIfAbsent(key, () => index));
+  }
+  closeGroup();
+  return result;
+}
+
+Iterable<pw.Widget> diagramRows(
+    List<Entry> entries,
+    List<int> indices,
+    double available,
+    pw.Widget Function(pw.Widget child, int index) mark) sync* {
+  for (var j = 0; j < indices.length; j += 4) {
+    yield pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 6),
+        child: pw.Row(children: [
+          for (final i in indices.skip(j).take(4))
+            pw.SizedBox(
+                width: available / 4,
+                child: pw.Align(
+                    alignment: pw.Alignment.centerLeft,
+                    child: mark(_diagram(entries[i]), i))),
+        ]));
+  }
 }
 
 pw.Widget _diagram(Entry entry) {

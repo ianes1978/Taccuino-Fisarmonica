@@ -14,6 +14,7 @@ import '../lib/models/saved_song.dart';
 import '../lib/services/song_pdf.dart';
 import '../lib/state/app_state.dart';
 import '../lib/widgets/desktop_score.dart';
+import '../lib/widgets/score_print.dart';
 
 class _ChordPicker extends FilePicker {
   @override
@@ -147,6 +148,96 @@ void main() {
       expect(r.x + r.w, lessThanOrEqualTo(1));
       expect(r.y + r.h, lessThanOrEqualTo(1));
     }
+  });
+
+  test('Il blocco lungo mostra solo le posizioni usate su ciascuna pagina',
+      () async {
+    final entries = FlowSheet.chordPro('{comment: A}\n[D]inizio\n' +
+            '[C]riga [F]di [G7]prova\n' * 57 +
+            '[Am]fine')
+        .arrange({});
+    final regions = <ScoreRegion>[];
+    final diagrams = <ScoreRegion>[];
+    await buildSongPdf(
+        entries: entries,
+        bassEntries: [],
+        heading: 'Prova',
+        italian: false,
+        language: 'it',
+        vocalLayout: VocalLayout.grouped,
+        regions: regions,
+        diagramRegions: diagrams);
+    expect(regions.map((r) => r.index),
+        orderedEquals(Iterable.generate(entries.length)));
+    final pages = regions.map((r) => r.page).toSet();
+    expect(pages.length, greaterThanOrEqualTo(3));
+    expect(diagrams.map((r) => r.page).toSet(), pages);
+    for (final page in pages) {
+      final rows = regions.where((r) => r.page == page);
+      final local = diagrams.where((r) => r.page == page);
+      final expected = <String, int>{};
+      for (final r in rows) {
+        final e = entries[r.index];
+        if (e.harmony != null) {
+          expected.putIfAbsent(
+              '${e.harmony} ${e.midis} ${e.fingers}', () => r.index);
+        }
+      }
+      expect(local.map((r) => r.index), orderedEquals(expected.values));
+      expect(local.first.y, greaterThan(rows.last.y + rows.last.h));
+      expect(local.last.y + local.last.h, lessThan(0.96));
+    }
+  });
+
+  test('Due blocchi sulla stessa pagina e diteggiature distinte', () async {
+    final entries =
+        FlowSheet.chordPro('{comment: A}\n[C][C][C]\n{comment: B}\n[C][C]')
+            .arrange({});
+    entries[3].fingers[entries[3].midis.first] = 2;
+    final regions = <ScoreRegion>[];
+    final diagrams = <ScoreRegion>[];
+    await buildSongPdf(
+        entries: entries,
+        bassEntries: [],
+        heading: 'Prova',
+        italian: false,
+        language: 'it',
+        vocalLayout: VocalLayout.grouped,
+        regions: regions,
+        diagramRegions: diagrams);
+    expect(diagrams.map((r) => r.index), [1, 3, 5]);
+    expect(diagrams.first.y + diagrams.first.h, lessThan(regions[4].y));
+    expect(diagrams.last.y, greaterThan(regions.last.y));
+  });
+
+  final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+
+  test('Due pagine per foglio con ultimo foglio dispari', () async {
+    final bytes = await pairedPages([png, png, png]);
+    final pdf = latin1.decode(bytes);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length, 2);
+  });
+
+  testWidgets('Anteprima A4 aggiorna il numero di fogli senza stampare',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: ScorePrint(
+      title: 'Prova',
+      language: 'it',
+      bytes: Uint8List(0),
+      pages: [png, png, png],
+    ))));
+    expect(find.textContaining('Fogli  3'), findsOneWidget);
+    await tester.tap(find.text('2 per foglio'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Fogli  2'), findsOneWidget);
+    expect(find.text('Salva PDF'), findsOneWidget);
+    expect(find.text('Stampa'), findsOneWidget);
+    await tester.tap(find.text('1 pagina'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Fogli  3'), findsOneWidget);
   });
 
   // La rasterizzazione asincrona dello spartito lascia lo spinner attivo

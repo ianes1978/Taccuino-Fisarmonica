@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, Tar
 import 'package:printing/printing.dart';
 
 import '../models/entry.dart';
+import '../models/notation.dart';
 import '../models/saved_song.dart';
 import 'song_pdf.dart';
 
@@ -28,6 +29,7 @@ class ExportService {
     required List<Entry> entries,
     required bool italian,
     required String language,
+    VocalLayout vocalLayout = VocalLayout.detailed,
     String? title,
     List<Entry> bassEntries = const [],
   }) async {
@@ -38,7 +40,12 @@ class ExportService {
       heading: heading,
       italian: italian,
       language: language,
+      vocalLayout: vocalLayout,
     );
+    await savePdf(bytes, heading);
+  }
+
+  static Future<void> savePdf(Uint8List bytes, String heading) async {
     final filename = '${safeName(heading)}.pdf';
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
       final path = await FilePicker.platform.saveFile(

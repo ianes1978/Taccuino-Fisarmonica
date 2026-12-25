@@ -18,6 +18,7 @@ class AppState extends ChangeNotifier {
   final Synth _synth = Synth();
 
   final List<Entry> sequence = [];
+  VocalLayout vocalLayout = VocalLayout.grouped;
 
   /// Appunti di bassi: ciascuno è ancorato a un intervallo contiguo di voci
   /// della melodia (promemoria visivo, non riprodotto dal Play).

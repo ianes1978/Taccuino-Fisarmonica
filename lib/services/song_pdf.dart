@@ -38,10 +38,16 @@ Future<Uint8List> buildSongPdf({
   required bool italian,
   required String language,
   List<ScoreRegion>? regions,
+  List<ScoreRegion>? diagramRegions,
+  VocalLayout vocalLayout = VocalLayout.detailed,
 }) {
   pw.Widget mark(pw.Widget child, int index, {bool bass = false}) =>
       regions == null ? child : _ScoreMark(child, index, bass, regions);
   final doc = pw.Document();
+  final compact = vocalLayout != VocalLayout.detailed &&
+      entries.any((e) => e.lyric != null && e.harmony != null);
+  pw.Widget markDiagram(pw.Widget child, int index) => diagramRegions == null
+      ? child : _ScoreMark(child, index, false, diagramRegions);
   final mono = pw.Font.courier();
   final monoBold = pw.Font.courierBold();
 
@@ -222,13 +228,17 @@ Future<Uint8List> buildSongPdf({
     lineW = 0;
   }
 
+  final vocalRows = <pw.Widget, List<int>>{};
+  final headings = <pw.Widget>{};
+
   for (var i = 0; i < entries.length; i++) {
     final e = entries[i];
     if (e.lyric != null && !e.isLineBreak) {
       flushLine();
       if (e.isText) {
-        body.add(mark(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 6),
+        body.add(mark(pw.Padding(padding: pw.EdgeInsets.only(bottom: compact ? 3 : 6),
           child: pw.Text(e.label!, style: pw.TextStyle(font: mono, fontSize: 12))), i));
+        vocalRows[body.last] = const [];
         continue;
       }
       if (e.harmony != null) {
@@ -237,7 +247,10 @@ Future<Uint8List> buildSongPdf({
             entries[end].leadIn == null && entries[end].harmony != null) {
           end++;
         }
-        body.addAll(vocalLine(entries, i, end, avail, mark));
+        for (final row in vocalLine(entries, i, end, avail, mark, compact:compact)) {
+          body.add(row.widget);
+          vocalRows[row.widget] = row.chords;
+        }
         i = end - 1;
         continue;
       }
@@ -246,13 +259,14 @@ Future<Uint8List> buildSongPdf({
       flushLine();
       final blank = i == entries.length - 1 || entries[i + 1].isLineBreak;
       body.add(mark(pw.SizedBox(width: 1, height: blank ? 18 : 0.5), i));
+      vocalRows[body.last] = const [];
       continue;
     }
     if (e.isText) {
       flushLine();
       body.add(
         pw.Padding(
-          padding: pw.EdgeInsets.only(top: body.isEmpty ? 0 : 14, bottom: 6),
+          padding: pw.EdgeInsets.only(top: body.isEmpty ? 0 : compact ? 8 : 14, bottom: compact ? 4 : 6),
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
@@ -266,6 +280,7 @@ Future<Uint8List> buildSongPdf({
           ),
         ),
       );
+      headings.add(body.last);
       continue;
     }
     final text = e.isBass ? giro(e) : formatEntry(e, italian: italian);
@@ -290,18 +305,32 @@ Future<Uint8List> buildSongPdf({
     );
   }
 
+  const footerHeight = 14.0;
+  final contents = [
+    pw.Text(heading, style: pw.TextStyle(font: monoBold, fontSize: 20)),
+    pw.SizedBox(height: 10),
+    if (!compact) ...[
+      _legend(italian: italian, language: language),
+      pw.SizedBox(height: 14),
+    ],
+    ...body,
+  ];
   doc.addPage(
     pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
       margin: const pw.EdgeInsets.all(32),
       maxPages: body.length + 2,
-      build: (context) => [
-        pw.Text(heading, style: pw.TextStyle(font: monoBold, fontSize: 20)),
-        pw.SizedBox(height: 10),
-        _legend(italian: italian, language: language),
-        pw.SizedBox(height: 14),
-        ...body,
-      ],
+      footer: (context) => pw.Container(
+        height: footerHeight, alignment: pw.Alignment.bottomRight,
+        child: pw.Text('${context.pageNumber} / ${context.pagesCount}',
+          style: pw.TextStyle(font: mono, fontSize: 9, color: PdfColors.grey700)),
+      ),
+      build: (context) => compact && vocalLayout == VocalLayout.grouped
+          ? groupVocalPages(context:context, entries:entries, body:contents,
+              vocalRows:vocalRows, headings:headings, width:avail,
+              height:PdfPageFormat.a4.height - 64 - footerHeight - 0.01,
+              mark:markDiagram)
+          : contents,
     ),
   );
 
