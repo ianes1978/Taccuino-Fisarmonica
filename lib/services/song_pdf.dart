@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../chord_flow/arrangement.dart';
 import '../models/entry.dart';
 import '../models/notation.dart';
 import 'song_pdf_key_maps.dart';
+import 'song_pdf_bass.dart';
 import 'song_pdf_vocal.dart';
 
 /// Posizione effettiva sulla pagina PDF, in frazioni della pagina dall'alto.
@@ -40,6 +42,7 @@ Future<Uint8List> buildSongPdf({
   List<ScoreRegion>? regions,
   List<ScoreRegion>? diagramRegions,
   VocalLayout vocalLayout = VocalLayout.detailed,
+  BassGuide bassGuide = BassGuide.off,
 }) {
   pw.Widget mark(pw.Widget child, int index, {bool bass = false}) =>
       regions == null ? child : _ScoreMark(child, index, bass, regions);
@@ -78,6 +81,19 @@ Future<Uint8List> buildSongPdf({
     ..sort((a, b) => a.anchorStart.compareTo(b.anchorStart));
   final labelDone = <Entry>{};
   final shown = <Entry>{};
+  ScoreBassGuides? guides;
+  if (bassGuide != BassGuide.off && vocalLayout != VocalLayout.symbols) {
+    final hints = <int, BassHint>{};
+    for (final (index, entry) in entries.indexed) {
+      final hint = vocalBassHint(entry, index, anns, bassGuide);
+      if (hint == null) continue;
+      hints[index] = hint;
+      if (hint.written) shown.add(hint.pattern);
+    }
+    if (hints.isNotEmpty) {
+      guides = ScoreBassGuides(hints, italian: italian, language: language);
+    }
+  }
 
   final body = <pw.Widget>[];
   var line = <(int, String, double)>[];
@@ -247,7 +263,7 @@ Future<Uint8List> buildSongPdf({
             entries[end].leadIn == null && entries[end].harmony != null) {
           end++;
         }
-        for (final row in vocalLine(entries, i, end, avail, mark, compact:compact)) {
+        for (final row in vocalLine(entries, i, end, avail, mark, compact: compact, guides: guides)) {
           body.add(row.widget);
           vocalRows[row.widget] = row.chords;
         }
@@ -330,7 +346,7 @@ Future<Uint8List> buildSongPdf({
               pageOnly:vocalLayout == VocalLayout.pageChords,
               vocalRows:vocalRows, headings:headings, width:avail,
               height:PdfPageFormat.a4.height - 64 - footerHeight - 0.01,
-              mark:markDiagram)
+              mark:markDiagram, guides: guides)
           : contents,
     ),
   );

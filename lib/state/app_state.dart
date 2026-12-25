@@ -19,6 +19,13 @@ class AppState extends ChangeNotifier {
 
   final List<Entry> sequence = [];
   VocalLayout vocalLayout = VocalLayout.grouped;
+  BassGuide bassGuide = BassGuide.off;
+
+  void setScoreGuides(VocalLayout layout, BassGuide guide) {
+    vocalLayout = layout;
+    bassGuide = guide;
+    notifyListeners();
+  }
 
   /// Appunti di bassi: ciascuno è ancorato a un intervallo contiguo di voci
   /// della melodia (promemoria visivo, non riprodotto dal Play).
@@ -324,6 +331,11 @@ class AppState extends ChangeNotifier {
     }
     final i = isPlaying ? playingIndex : selected;
     if (i == null) return const {};
+    if (!bassMode && vocalLayout != VocalLayout.symbols &&
+        bassGuide != BassGuide.off && i >= 0 && i < sequence.length) {
+      final hint = vocalBassHint(sequence[i], i, bassSeq, bassGuide);
+      if (hint != null) return hint.pattern.basses.toSet();
+    }
     return {for (final group in bassSeq)
       if (i >= group.anchorStart && i < group.anchorEnd) ...group.basses};
   }

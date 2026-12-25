@@ -216,6 +216,7 @@ Future<void> _shareSongPdf(
   try {
     await ExportService.exportPdf(
       vocalLayout: state.vocalLayout,
+      bassGuide: state.bassGuide,
       entries: entries,
       bassEntries: bassEntries,
       italian: state.italian,

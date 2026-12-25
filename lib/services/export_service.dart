@@ -30,6 +30,7 @@ class ExportService {
     required bool italian,
     required String language,
     VocalLayout vocalLayout = VocalLayout.detailed,
+    BassGuide bassGuide = BassGuide.off,
     String? title,
     List<Entry> bassEntries = const [],
   }) async {
@@ -41,6 +42,7 @@ class ExportService {
       italian: italian,
       language: language,
       vocalLayout: vocalLayout,
+      bassGuide: bassGuide,
     );
     await savePdf(bytes, heading);
   }

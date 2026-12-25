@@ -24,7 +24,7 @@ import '../theme.dart';
 
 typedef _Document = ({
   List<Entry> melody, List<Entry> bass, String title, bool italian, String language,
-  VocalLayout vocalLayout
+  VocalLayout vocalLayout, BassGuide bassGuide
 });
 
 typedef _Rendered = ({Uint8List bytes, List<ScoreRegion> regions, List<ScoreRegion> diagrams});
@@ -33,6 +33,7 @@ Future<_Rendered> _render(_Document song) async {
   final diagrams = <ScoreRegion>[];
   final bytes = await buildSongPdf(entries: song.melody, bassEntries: song.bass,
       vocalLayout:song.vocalLayout, diagramRegions:diagrams,
+      bassGuide:song.bassGuide,
       heading: song.title, italian: song.italian, language: song.language, regions: regions);
   return (bytes: bytes, regions: regions, diagrams:diagrams);
 }
@@ -592,6 +593,7 @@ class _DesktopScoreState extends State<DesktopScore> {
       try {
         final result = await compute(_render, (melody: state.sequence, bass: state.bassSeq,
           vocalLayout:state.vocalLayout,
+          bassGuide:state.bassGuide,
           title: widget.title, italian: state.italian, language: resolveLanguageCode(state.uiLang)));
         if (!mounted || generation != _generation) return;
         final pages = <Uint8List>[];
@@ -873,6 +875,19 @@ class _DesktopScoreState extends State<DesktopScore> {
       VocalLayout.symbols: tr('Solo sigle e testo', 'Chords and lyrics only', 'Apenas cifras e letra'),
       VocalLayout.detailed: tr('Tastiere per verso', 'Keyboards per line', 'Teclados por verso'),
     };
+    final bassLabels = {
+      BassGuide.off: tr('Nascondi bassi','Hide bass','Ocultar baixos'),
+      BassGuide.pair: tr('Basso e accordo','Bass and chord','Baixo e acorde'),
+      BassGuide.fifth: tr('Basso alternato con quinta','Alternating fifth','Baixo alternado com quinta'),
+      BassGuide.waltz: tr('Valzer (3/4)','Waltz (3/4)','Valsa (3/4)'),
+    };
+    void changeGuides(VocalLayout layout, BassGuide guide) {
+      if (layout == state.vocalLayout && guide == state.bassGuide) return;
+      final page = _firstPage(width);
+      _revealChord = _regions.where((r)=>!r.bass && r.page==page).firstOrNull?.index;
+      state.setScoreGuides(layout, guide);
+      setState(_schedule);
+    }
     void zoom(int? n) => _resizeView(width, () => _columnChoice = n);
     return TextFieldTapRegion(child: Wrap(crossAxisAlignment:WrapCrossAlignment.center, children: [
       IconButton(
@@ -919,20 +934,11 @@ class _DesktopScoreState extends State<DesktopScore> {
               child: Text('${first+1} / ${_pages.length} ▾')),
           );
         }),
-      if (state.sequence.any((e)=>e.lyric!=null && e.harmony!=null))
+      if (state.sequence.any((e)=>e.lyric!=null && e.harmony!=null)) ...[
         PopupMenuButton<VocalLayout>(
           tooltip:tr('Cantato e PDF','Vocals and PDF','Voz e PDF'),
           initialValue:state.vocalLayout,
-          onSelected:(value){
-            if (value == state.vocalLayout) return;
-            final page = _firstPage(width);
-            final current = _regions.where((r)=>!r.bass && r.page==page).firstOrNull;
-            _revealChord = current?.index;
-            setState((){
-              state.vocalLayout = value;
-              _schedule();
-            });
-          },
+          onSelected:(value) => changeGuides(value, state.bassGuide),
           itemBuilder:(_)=>[
             for(final option in layoutLabels.entries)
               PopupMenuItem(value:option.key,child:Text(option.value)),
@@ -944,6 +950,25 @@ class _DesktopScoreState extends State<DesktopScore> {
               const Icon(Icons.arrow_drop_down,size:18),
             ])),
         ),
+        if (state.vocalLayout != VocalLayout.symbols)
+          PopupMenuButton<BassGuide>(
+            tooltip: tr('Mostra bassi nel cantato e nel PDF','Show bass in vocals and PDF','Mostrar baixos na letra e no PDF'),
+            initialValue: state.bassGuide,
+            onSelected: (guide) => changeGuides(state.vocalLayout, guide),
+            itemBuilder: (_) => [
+              for (final option in bassLabels.entries)
+                CheckedPopupMenuItem(value: option.key,
+                  checked: state.bassGuide == option.key, child: Text(option.value)),
+            ],
+            child: Padding(padding:const EdgeInsets.symmetric(vertical:8,horizontal:6),
+              child: Row(mainAxisSize:MainAxisSize.min, children:[
+                Icon(Icons.apps, size:18, color: state.bassGuide == BassGuide.off
+                    ? null : Palette.brass),
+                Text(' ${state.bassGuide == BassGuide.off ? tr("Mostra bassi","Show bass","Mostrar baixos") : bassLabels[state.bassGuide]}'),
+                const Icon(Icons.arrow_drop_down,size:18),
+              ])),
+          ),
+      ],
     ]));
   }
 

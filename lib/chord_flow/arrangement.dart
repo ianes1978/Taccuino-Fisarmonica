@@ -98,6 +98,40 @@ Entry bassSuggestion(Chord chord, int start, {int span = 1}) {
   return entry;
 }
 
+typedef BassHint = ({Entry pattern, bool written});
+
+/// Le annotazioni della mano sinistra prevalgono su ogni accompagnamento
+/// suggerito. La guida non inserisce né modifica voci nella sequenza.
+BassHint? vocalBassHint(
+    Entry entry, int index, List<Entry> groups, BassGuide guide) {
+  if (guide == BassGuide.off || entry.lyric == null || entry.harmony == null) {
+    return null;
+  }
+  for (final group in groups) {
+    if (group.anchorStart <= index && index < group.anchorEnd && group.isBass) {
+      return (pattern: group, written: true);
+    }
+  }
+  final chord = parseChord(entry.harmony!);
+  if (chord == null) return null;
+  final pattern = bassSuggestion(chord, index);
+  if (pattern.basses.length == 2) {
+    final button = pattern.basses.last;
+    if (guide == BassGuide.fifth) {
+      final fifth = (chord.root + 7) % 12;
+      // Se il basso indicato dopo la barra è la quinta, alterna con la tonica.
+      final alternate = chord.bass == fifth ? chord.root : fifth;
+      if (_flatNote(chord, alternate)) pattern.flats.add(2);
+      pattern.basses.add(12 + alternate);
+    }
+    if (guide == BassGuide.fifth || guide == BassGuide.waltz) {
+      if (pattern.flats.contains(1)) pattern.flats.add(pattern.basses.length);
+      pattern.basses.add(button);
+    }
+  }
+  return (pattern: pattern, written: false);
+}
+
 /// Confronta le dita reali, anche quando si passa da una triade a una settima.
 Map<int, bool> stationaryFingers(Entry previous, Entry current) {
   if (!previous.isChord || !current.isChord) return const {};

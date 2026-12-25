@@ -3,13 +3,14 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../models/entry.dart';
 import '../models/notation.dart';
+import 'song_pdf_bass.dart';
 
 /// Gli indici si riferiscono alla riga stampata, anche quando un verso va a capo.
 typedef VocalRow = ({pw.Widget widget, List<int> chords});
 
 List<VocalRow> vocalLine(List<Entry> entries, int start, int end,
     double available, pw.Widget Function(pw.Widget child, int index) mark,
-    {required bool compact}) {
+    {required bool compact, ScoreBassGuides? guides}) {
   final regular = pw.Font.courier();
   final bold = pw.Font.courierBold();
   final result = <VocalRow>[];
@@ -38,7 +39,10 @@ List<VocalRow> vocalLine(List<Entry> entries, int start, int end,
       final width = entries[index].harmony!.length;
       final x = (at - offset).clamp(0, columns - width);
       final left = x < labelEnd ? labelEnd : x;
-      if (left + width > columns) {
+      // In vista per verso le due mani occupano più spazio verticale.
+      // Spezza anche i giri senza testo prima di superare l'altezza A4.
+      if (left + width > columns ||
+          (!compact && guides != null && row.length == 16)) {
         stop = at;
         break;
       }
@@ -78,7 +82,10 @@ List<VocalRow> vocalLine(List<Entry> entries, int start, int end,
       ]));
     }
     final chords = [for (final item in row) item.$2];
-    if (!compact) verse.addAll(diagramRows(entries, chords, available, mark));
+    if (!compact) {
+      verse.addAll(
+          diagramRows(entries, chords, available, mark, guides: guides));
+    }
     if (verse.isNotEmpty) {
       result.add((
         chords: chords,
@@ -115,6 +122,7 @@ List<pw.Widget> groupVocalPages({
   required pw.Context context,
   required List<Entry> entries,
   required bool pageOnly,
+  ScoreBassGuides? guides,
   required List<pw.Widget> body,
   required Map<pw.Widget, List<int>> vocalRows,
   required Map<pw.Widget, String> headings,
@@ -136,7 +144,7 @@ List<pw.Widget> groupVocalPages({
 
   String position(int i) {
     final e = entries[i];
-    return '${e.harmony} ${e.midis} ${e.midis.map(e.fingerOf)}';
+    return '${e.harmony} ${e.midis} ${e.midis.map(e.fingerOf)} ${guides?.key(i)}';
   }
 
   var i = 0;
@@ -178,6 +186,13 @@ List<pw.Widget> groupVocalPages({
           : [
               for (final p in positions.entries) onPage[p.key] ?? p.value,
             ];
+      // Considera solo questo frammento del blocco. Un'altra sezione
+      // sullo stesso foglio può usare lo stesso accordo.
+      final faded = <int>{
+        if (!pageOnly)
+          for (final p in positions.entries)
+            if (!onPage.containsKey(p.key)) p.value,
+      };
       var columns = 4;
       while (((indices.length + columns - 1) ~/ columns) * 4 > 5 * columns) {
         columns++;
@@ -187,7 +202,7 @@ List<pw.Widget> groupVocalPages({
         width: naturalWidth,
         child: pw.Column(
             children: diagramRows(entries, indices, naturalWidth, mark,
-                    columns: columns)
+                    columns: columns, faded: faded, guides: guides)
                 .toList()),
       );
       return pw.Container(
@@ -259,7 +274,9 @@ List<pw.Widget> groupVocalPages({
 
 Iterable<pw.Widget> diagramRows(List<Entry> entries, List<int> indices,
     double available, pw.Widget Function(pw.Widget child, int index) mark,
-    {int columns = 4}) sync* {
+    {int columns = 4,
+    Set<int> faded = const {},
+    ScoreBassGuides? guides}) sync* {
   for (var j = 0; j < indices.length; j += columns) {
     yield pw.Padding(
         padding: const pw.EdgeInsets.only(bottom: 4),
@@ -269,15 +286,29 @@ Iterable<pw.Widget> diagramRows(List<Entry> entries, List<int> indices,
                 width: available / columns,
                 child: pw.Align(
                     alignment: pw.Alignment.centerLeft,
-                    child: mark(_diagram(entries[i]), i))),
+                    child: mark(
+                        _diagram(entries[i],
+                            faded: faded.contains(i),
+                            bass: guides?.build(i, faded: faded.contains(i))),
+                        i))),
         ]));
   }
 }
 
-pw.Widget _diagram(Entry entry) {
+pw.Widget _diagram(Entry entry, {required bool faded, pw.Widget? bass}) {
   const keyWidth = 7.5;
   const height = 34.0;
-  const active = PdfColor.fromInt(0xff086355);
+  // Colori pieni per la stampa, con le dita scure sui tasti chiari.
+  final active = faded
+      ? const PdfColor.fromInt(0xffb0d5cb)
+      : const PdfColor.fromInt(0xff086355);
+  final blackKey = faded ? const PdfColor.fromInt(0xff919795) : PdfColors.black;
+  final outline =
+      faded ? const PdfColor.fromInt(0xffa9b0ae) : PdfColors.grey700;
+  final labelColor =
+      faded ? const PdfColor.fromInt(0xff6b7270) : PdfColors.black;
+  final fingerColor =
+      faded ? const PdfColor.fromInt(0xff294b42) : PdfColors.white;
   final font = pw.Font.helveticaBold();
   final keys = <pw.Widget>[];
   final blacks = <pw.Widget>[];
@@ -298,15 +329,15 @@ pw.Widget _diagram(Entry entry) {
             color: pressed
                 ? active
                 : black
-                    ? PdfColors.black
+                    ? blackKey
                     : PdfColors.white,
             border: pw.Border.all(
                 width: 0.35,
-                color: pressed && black ? PdfColors.white : PdfColors.grey700)),
+                color: pressed && black ? PdfColors.white : outline)),
         child: pressed
             ? pw.Text(finger?.toString() ?? '+',
-                style: pw.TextStyle(
-                    font: font, fontSize: 7, color: PdfColors.white))
+                style:
+                    pw.TextStyle(font: font, fontSize: 7, color: fingerColor))
             : null,
       ),
     );
@@ -320,7 +351,8 @@ pw.Widget _diagram(Entry entry) {
   return pw.SizedBox(
       width: whites * keyWidth,
       child: pw.Column(children: [
-        pw.Text(entry.harmony!, style: pw.TextStyle(font: font, fontSize: 10)),
+        pw.Text(entry.harmony!,
+            style: pw.TextStyle(font: font, fontSize: 10, color: labelColor)),
         pw.SizedBox(height: 2),
         pw.SizedBox(
             width: whites * keyWidth,
@@ -335,7 +367,9 @@ pw.Widget _diagram(Entry entry) {
                     left: x * keyWidth,
                     top: 1,
                     child: pw.Text(label,
-                        style: pw.TextStyle(font: font, fontSize: 6))),
+                        style: pw.TextStyle(
+                            font: font, fontSize: 6, color: labelColor))),
             ])),
+        if (bass != null) bass,
       ]));
 }

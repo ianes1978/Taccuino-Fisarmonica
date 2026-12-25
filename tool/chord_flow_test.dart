@@ -150,6 +150,75 @@ void main() {
     }
   });
 
+  test('Bassi facoltativi, quinte, rivolti ed enarmonie nel cantato', () {
+    String suggested(String symbol, BassGuide guide) {
+      final e = Entry.single(60)
+        ..lyric = ''
+        ..harmony = symbol;
+      final hint = vocalBassHint(e, 0, [], guide)!;
+      expect(hint.written, isFalse);
+      return formatBassPattern(hint.pattern, italian: false);
+    }
+
+    expect(suggested('E', BassGuide.pair), 'E EM');
+    expect(suggested('G#m', BassGuide.fifth), 'G# G#m D# G#m');
+    expect(suggested('Db', BassGuide.fifth), 'Db DbM Ab DbM');
+    expect(suggested('C/G', BassGuide.fifth), 'G CM C CM');
+    expect(suggested('Bb7', BassGuide.waltz), 'Bb Bb7 Bb7');
+    expect(suggested('Asus4', BassGuide.pair), 'A');
+  });
+
+  test('La guida cambia i pulsanti illuminati senza scrivere o salvare', () {
+    final state = AppState()..audioOn = false;
+    final entries = FlowSheet.chordPro('[C][C][C]').arrange({});
+    final existing = Entry.bass([12, 24, 16], anchorStart: 1, anchorSpan: 2);
+    state.loadSong(SavedSong(
+        name: 'Test', savedAt: '', entries: entries, bassEntries: [existing]));
+    state.selectEntry(0);
+    final revision = state.documentRevision;
+    expect(state.highlightedBassCodes, isEmpty);
+    state.setScoreGuides(VocalLayout.grouped, BassGuide.fifth);
+    expect(state.highlightedBassCodes, {12, 24, 19});
+    state.selectEntry(2);
+    expect(state.highlightedBassCodes, {12, 24, 16});
+    state.setScoreGuides(VocalLayout.grouped, BassGuide.off);
+    expect(state.highlightedBassCodes, {12, 24, 16});
+    expect(state.bassSeq.single.basses, [12, 24, 16]);
+    expect(state.documentRevision, revision);
+    expect(state.hasUnsavedChanges, isFalse);
+    expect(state.canUndo, isFalse);
+  });
+
+  test('Due giri diversi sotto la stessa posizione restano distinti', () async {
+    final entries = FlowSheet.chordPro('[C][C][C]').arrange({});
+    final existing = Entry.bass([12, 24, 16], anchorStart: 1, anchorSpan: 2);
+    final diagrams = <ScoreRegion>[];
+    await buildSongPdf(
+        entries: entries,
+        bassEntries: [existing],
+        heading: 'Prova',
+        italian: true,
+        language: 'it',
+        vocalLayout: VocalLayout.grouped,
+        bassGuide: BassGuide.pair,
+        diagramRegions: diagrams);
+    expect(diagrams.map((r) => r.index), [0, 1]);
+    expect(diagrams.first.h, greaterThan(0.12));
+    final notes = <ScoreRegion>[];
+    await buildSongPdf(
+        entries: FlowSheet.chordPro('[C]' * 32).arrange({}),
+        bassEntries: [],
+        heading: 'Prova',
+        italian: false,
+        language: 'it',
+        vocalLayout: VocalLayout.detailed,
+        bassGuide: BassGuide.fifth,
+        regions: notes);
+    expect(notes.map((r) => r.index), orderedEquals(Iterable.generate(32)));
+    expect(notes.last.page, greaterThan(0));
+    expect(notes.every((r) => r.y + r.h < 0.97), isTrue);
+  });
+
   test('Un blocco su più pagine ripete tutte le posizioni in ordine', () async {
     final entries = FlowSheet.chordPro('{comment: A}\n[D]inizio\n' +
             '[C]riga [F]di [G7]prova\n' * 57 +
