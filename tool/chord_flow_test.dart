@@ -150,8 +150,7 @@ void main() {
     }
   });
 
-  test('Il blocco lungo mostra solo le posizioni usate su ciascuna pagina',
-      () async {
+  test('Un blocco su più pagine ripete tutte le posizioni in ordine', () async {
     final entries = FlowSheet.chordPro('{comment: A}\n[D]inizio\n' +
             '[C]riga [F]di [G7]prova\n' * 57 +
             '[Am]fine')
@@ -172,6 +171,17 @@ void main() {
     final pages = regions.map((r) => r.page).toSet();
     expect(pages.length, greaterThanOrEqualTo(3));
     expect(diagrams.map((r) => r.page).toSet(), pages);
+    String key(int index) {
+      final e = entries[index];
+      return '${e.harmony} ${e.midis} ${e.fingers}';
+    }
+
+    final full = <String, int>{};
+    for (final r in regions) {
+      if (entries[r.index].harmony != null) {
+        full.putIfAbsent(key(r.index), () => r.index);
+      }
+    }
     for (final page in pages) {
       final rows = regions.where((r) => r.page == page);
       final local = diagrams.where((r) => r.page == page);
@@ -179,14 +189,43 @@ void main() {
       for (final r in rows) {
         final e = entries[r.index];
         if (e.harmony != null) {
-          expected.putIfAbsent(
-              '${e.harmony} ${e.midis} ${e.fingers}', () => r.index);
+          expected.putIfAbsent(key(r.index), () => r.index);
         }
       }
-      expect(local.map((r) => r.index), orderedEquals(expected.values));
+      expect(
+          local.map((r) => r.index),
+          orderedEquals([
+            for (final chord in full.entries)
+              expected[chord.key] ?? chord.value,
+          ]));
+      expect(entries[local.first.index].harmony, 'D');
+      expect(entries[local.last.index].harmony, 'Am');
       expect(local.first.y, greaterThan(rows.last.y + rows.last.h));
       expect(local.last.y + local.last.h, lessThan(0.96));
     }
+    regions.clear();
+    diagrams.clear();
+    await buildSongPdf(
+        entries: entries,
+        bassEntries: [],
+        heading: 'Prova',
+        italian: false,
+        language: 'it',
+        vocalLayout: VocalLayout.pageChords,
+        regions: regions,
+        diagramRegions: diagrams);
+    for (final page in regions.map((r) => r.page).toSet()) {
+      final expected = <String, int>{};
+      for (final r in regions.where((r) => r.page == page)) {
+        if (entries[r.index].harmony != null) {
+          expected.putIfAbsent(key(r.index), () => r.index);
+        }
+      }
+      final local = diagrams.where((r) => r.page == page);
+      expect(local.map((r) => r.index), orderedEquals(expected.values));
+      expect(local.last.y + local.last.h, lessThan(0.96));
+    }
+    expect(diagrams.where((r) => entries[r.index].harmony == 'Am').length, 1);
   });
 
   test('Due blocchi sulla stessa pagina e diteggiature distinte', () async {

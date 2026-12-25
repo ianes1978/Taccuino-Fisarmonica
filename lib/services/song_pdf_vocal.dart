@@ -54,7 +54,7 @@ List<VocalRow> vocalLine(List<Entry> entries, int start, int end,
         if (row.isNotEmpty)
           pw.SizedBox(
               width: available,
-              height: 15,
+              height: compact ? 14 : 15,
               child: pw.Stack(children: [
                 for (final (x, i) in row)
                   pw.Positioned(
@@ -63,7 +63,7 @@ List<VocalRow> vocalLine(List<Entry> entries, int start, int end,
                       child: compact
                           ? mark(
                               pw.SizedBox(
-                                  height: 15,
+                                  height: 14,
                                   width: entries[i].harmony!.length * charWidth,
                                   child: pw.Text(entries[i].harmony!,
                                       style: pw.TextStyle(
@@ -93,14 +93,31 @@ List<VocalRow> vocalLine(List<Entry> entries, int start, int end,
   return result;
 }
 
-/// Chiude il gruppo di tastiere sia al cambio di sezione sia prima di
-/// voltare pagina. Misura le righe con gli stessi caratteri del PDF finale.
+/// Abbrevia solo i giri che si ripetono davvero, conservando la coda.
+String _sequence(List<String> names) {
+  for (var period = 1; period * 2 <= names.length && period <= 80; period++) {
+    var i = period;
+    while (i < names.length && names[i] == names[i % period]) {
+      i++;
+    }
+    final cycles = i ~/ period;
+    if (cycles < 2 || cycles * period < names.length - 1) continue;
+    final tail = names.skip(cycles * period);
+    final loop = names.take(period).join('  ');
+    return '[ $loop ] x$cycles${tail.isEmpty ? '' : '   |   ${tail.single}'}';
+  }
+  return names.join('  ');
+}
+
+/// Prima raccoglie il giro dell'intero blocco. Poi riserva lo spazio per
+/// lo stesso riepilogo in ogni pagina in cui compare una parte del blocco.
 List<pw.Widget> groupVocalPages({
   required pw.Context context,
   required List<Entry> entries,
+  required bool pageOnly,
   required List<pw.Widget> body,
   required Map<pw.Widget, List<int>> vocalRows,
-  required Set<pw.Widget> headings,
+  required Map<pw.Widget, String> headings,
   required double width,
   required double height,
   required pw.Widget Function(pw.Widget child, int index) mark,
@@ -110,70 +127,146 @@ List<pw.Widget> groupVocalPages({
       pw.Widget.measure(w, context: context, constraints: constraints).y;
   final heights = body.map(measure).toList();
   final result = <pw.Widget>[];
-  final positions = <String, int>{};
   var free = height;
-  double? rowHeight;
 
-  Map<String, int> unique(List<int> indices) {
-    final keys = <String, int>{};
-    for (final i in indices) {
-      final e = entries[i];
-      final key = '${e.harmony} ${e.midis} ${e.midis.map(e.fingerOf)}';
-      keys.putIfAbsent(key, () => i);
+  void newPage() {
+    result.add(pw.NewPage());
+    free = height;
+  }
+
+  String position(int i) {
+    final e = entries[i];
+    return '${e.harmony} ${e.midis} ${e.midis.map(e.fingerOf)}';
+  }
+
+  var i = 0;
+  while (i < body.length) {
+    final title = headings[body[i]];
+    final start = title == null ? i : i + 1;
+    var end = start;
+    final positions = <String, int>{};
+    final symbols = <String>[];
+    while (end < body.length && vocalRows.containsKey(body[end])) {
+      for (final index in vocalRows[body[end]]!) {
+        positions.putIfAbsent(position(index), () => index);
+        symbols.add(entries[index].harmony!);
+      }
+      end++;
     }
-    return keys;
-  }
-
-  double reserve(Map<String, int> chords) {
-    if (chords.isEmpty) return 0;
-    rowHeight ??=
-        measure(diagramRows(entries, [chords.values.first], width, mark).first);
-    return ((chords.length + 3) ~/ 4) * rowHeight!;
-  }
-
-  void closeGroup() {
-    if (positions.isEmpty) return;
-    result.addAll(diagramRows(entries, positions.values.toList(), width, mark));
-    free -= reserve(positions);
-    positions.clear();
-  }
-
-  for (var i = 0; i < body.length; i++) {
-    final row = body[i];
-    final indices = vocalRows[row];
-    if (indices == null) closeGroup();
-    final current = unique(indices ?? const []);
-    var required = heights[i] + reserve({...positions, ...current});
-    // Evita di lasciare il titolo da solo in fondo alla pagina.
-    if (headings.contains(row) && i + 1 < body.length) {
-      final next = vocalRows[body[i + 1]];
-      required += heights[i + 1] + (next == null ? 0 : reserve(unique(next)));
+    if (positions.isEmpty) {
+      final nextHeight =
+          title != null && start < body.length ? heights[start] : 0;
+      if (free < height && heights[i] + nextHeight > free) newPage();
+      result.add(body[i]);
+      free -= heights[i++];
+      continue;
     }
-    if (required > free && free < height) {
-      closeGroup();
-      result.add(pw.NewPage());
-      free = height;
+
+    // Non allungare una pagina per centinaia di sigle: sono già tutte
+    // indicate nel testo. Conserva sempre le tastiere di ogni posizione.
+    final sequence = pageOnly ? '' : _sequence(symbols);
+    final caption = [
+      if (title != null) title,
+      if (sequence.isNotEmpty && sequence.length <= 240) sequence,
+    ].join('    |    ');
+    final local = <String, int>{};
+    pw.Widget summary(Map<String, int> onPage) {
+      // Per il clic privilegia l'occorrenza su questo foglio. Gli accordi
+      // anticipati rinviano alla loro prima occorrenza nel blocco.
+      final indices = pageOnly
+          ? onPage.values.toList()
+          : [
+              for (final p in positions.entries) onPage[p.key] ?? p.value,
+            ];
+      var columns = 4;
+      while (((indices.length + columns - 1) ~/ columns) * 4 > 5 * columns) {
+        columns++;
+      }
+      final naturalWidth = width * columns / 4;
+      final keyboards = pw.SizedBox(
+        width: naturalWidth,
+        child: pw.Column(
+            children: diagramRows(entries, indices, naturalWidth, mark,
+                    columns: columns)
+                .toList()),
+      );
+      return pw.Container(
+          width: width,
+          child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                // Il nome della sezione orienta anche chi riprende a metà
+                // del blocco e visualizza solo le tastiere di questa pagina.
+                if (caption.isNotEmpty && symbols.length > positions.length)
+                  pw.Padding(
+                      padding: const pw.EdgeInsets.only(top: 1, bottom: 1),
+                      child: pw.Text(caption,
+                          style: pw.TextStyle(
+                              font: pw.Font.courierBold(),
+                              fontSize: 10,
+                              color: const PdfColor.fromInt(0xff086355)))),
+                if (columns == 4)
+                  keyboards
+                else
+                  pw.FittedBox(fit: pw.BoxFit.scaleDown, child: keyboards),
+              ]));
     }
-    result.add(row);
-    free -= heights[i];
-    current.forEach((key, index) => positions.putIfAbsent(key, () => index));
+
+    // Le righe della griglia hanno altezza fissa. In modalità pagina
+    // misuriamo nuovamente solo se cambia il numero di posizioni.
+    final sizes = <int, double>{};
+    double reserve(Map<String, int> onPage) {
+      final count = pageOnly ? onPage.length : positions.length;
+      return count == 0
+          ? 0
+          : sizes.putIfAbsent(count, () => measure(summary(onPage)));
+    }
+
+    void closePart() {
+      if (pageOnly && local.isEmpty) return;
+      result.add(summary(local));
+      free -= reserve(local);
+      local.clear();
+    }
+
+    final headingHeight = title == null ? 0.0 : heights[i];
+    i = start;
+    while (i < end) {
+      final row = body[i];
+      final current = <String, int>{};
+      for (final index in vocalRows[row]!) {
+        current.putIfAbsent(position(index), () => index);
+      }
+      final required = heights[i] +
+          (i == start ? headingHeight : 0) +
+          reserve({...local, ...current});
+      if (free < height && required > free) {
+        if (i > start) closePart();
+        newPage();
+      }
+      if (i == start && title != null) {
+        result.add(body[start - 1]);
+        free -= headingHeight;
+      }
+      result.add(row);
+      current.forEach((key, index) => local.putIfAbsent(key, () => index));
+      free -= heights[i++];
+    }
+    closePart();
   }
-  closeGroup();
   return result;
 }
 
-Iterable<pw.Widget> diagramRows(
-    List<Entry> entries,
-    List<int> indices,
-    double available,
-    pw.Widget Function(pw.Widget child, int index) mark) sync* {
-  for (var j = 0; j < indices.length; j += 4) {
+Iterable<pw.Widget> diagramRows(List<Entry> entries, List<int> indices,
+    double available, pw.Widget Function(pw.Widget child, int index) mark,
+    {int columns = 4}) sync* {
+  for (var j = 0; j < indices.length; j += columns) {
     yield pw.Padding(
-        padding: const pw.EdgeInsets.only(bottom: 6),
+        padding: const pw.EdgeInsets.only(bottom: 4),
         child: pw.Row(children: [
-          for (final i in indices.skip(j).take(4))
+          for (final i in indices.skip(j).take(columns))
             pw.SizedBox(
-                width: available / 4,
+                width: available / columns,
                 child: pw.Align(
                     alignment: pw.Alignment.centerLeft,
                     child: mark(_diagram(entries[i]), i))),

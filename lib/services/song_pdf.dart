@@ -229,7 +229,7 @@ Future<Uint8List> buildSongPdf({
   }
 
   final vocalRows = <pw.Widget, List<int>>{};
-  final headings = <pw.Widget>{};
+  final headings = <pw.Widget, String>{};
 
   for (var i = 0; i < entries.length; i++) {
     final e = entries[i];
@@ -280,7 +280,7 @@ Future<Uint8List> buildSongPdf({
           ),
         ),
       );
-      headings.add(body.last);
+      headings[body.last] = e.label ?? '';
       continue;
     }
     final text = e.isBass ? giro(e) : formatEntry(e, italian: italian);
@@ -325,8 +325,9 @@ Future<Uint8List> buildSongPdf({
         child: pw.Text('${context.pageNumber} / ${context.pagesCount}',
           style: pw.TextStyle(font: mono, fontSize: 9, color: PdfColors.grey700)),
       ),
-      build: (context) => compact && vocalLayout == VocalLayout.grouped
+      build: (context) => compact && vocalLayout != VocalLayout.symbols
           ? groupVocalPages(context:context, entries:entries, body:contents,
+              pageOnly:vocalLayout == VocalLayout.pageChords,
               vocalRows:vocalRows, headings:headings, width:avail,
               height:PdfPageFormat.a4.height - 64 - footerHeight - 0.01,
               mark:markDiagram)

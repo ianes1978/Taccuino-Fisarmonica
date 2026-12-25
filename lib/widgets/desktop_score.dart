@@ -868,7 +868,8 @@ class _DesktopScoreState extends State<DesktopScore> {
     String tr(String it, String en, String pt) =>
         language == 'it' ? it : language == 'pt' ? pt : en;
     final layoutLabels = {
-      VocalLayout.grouped: tr('Tastiere a fine blocco', 'Keyboards by section', 'Teclados por seção'),
+      VocalLayout.grouped: tr('Giro completo del blocco', 'Full section progression', 'Sequência completa da seção'),
+      VocalLayout.pageChords: tr('Solo accordi della pagina', 'Chords on this page only', 'Só acordes da página'),
       VocalLayout.symbols: tr('Solo sigle e testo', 'Chords and lyrics only', 'Apenas cifras e letra'),
       VocalLayout.detailed: tr('Tastiere per verso', 'Keyboards per line', 'Teclados por verso'),
     };
