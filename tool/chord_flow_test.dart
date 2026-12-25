@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/chord_flow/arrangement.dart';
 import '../lib/chord_flow/sheet.dart';
 import '../lib/chord_flow/theory.dart';
+import '../lib/chord_flow/web_text.dart';
+import '../lib/widgets/flow_browser.dart';
 import '../lib/models/entry.dart';
 import '../lib/models/notation.dart';
 import '../lib/models/saved_song.dart';
@@ -36,6 +39,42 @@ class _ChordPicker extends FilePicker {
 }
 
 void main() {
+  test('Pagina generica, sigle in colonna e titoli con spazi invisibili', () {
+    const raw = '\u200b[Intro]\u00a0**D**  **Bm**\r\n\r\n[Prima parte]\n'
+        '**D**    **C#7**\n\nLuna chiara\n\u200b  **G**\nVènti\n( D G D )\n[Final] D';
+    expect(needsWebConversion(raw), isTrue);
+    final text = webToChordPro(raw);
+    expect(
+        text,
+        '{comment: Intro}\n[D][Bm]\n\n{comment: Prima parte}\n'
+        '[D]Luna [C#7]chiara\nVè[G]nti\n[D][G][D]\n\n{comment: Final}\n[D]');
+    expect(FlowSheet.chordPro(text).chords.length, 9);
+    expect(needsWebConversion(text), isFalse);
+    expect(browserAddress(''), isNull);
+    expect(browserAddress('javascript:alert(1)'), isNull);
+    expect(browserAddress('file:///tmp'), isNull);
+    expect(browserAddress('esempio.test/pagina')?.scheme, 'https');
+    expect(
+        browserAddress('[test](https://esempio.test/pagina)')?.path, '/pagina');
+  });
+
+  test('Spazi compatti, trattini, a capo Markdown e accordi ripetuti', () {
+    const input =
+        '# D-Bm-G-A7-D-D\\\nD\\\nBlu\\\nG A7 D-D\\\nUno due tre quattro\\\n'
+        '\\# D-G-D-D\\\n\\# voce finale\\\nSource: esempio\\.test\\';
+    final text = webToChordPro(input);
+    expect(
+        text,
+        '[D][Bm][G][A7][D][D]\n[D]Blu\n[G]Uno [A7]due [D]tre [D]quattro\n'
+        '[D][G][D][D]\nvoce finale\n{source: esempio.test}');
+    expect(FlowSheet.chordPro(text).chords.length, 15);
+    expect(webToChordPro('C G\nprova lunga', alignment: WebAlignment.columns),
+        '[C]pr[G]ova lunga');
+    expect(
+        webToChordPro('C        G\nprova lunga', alignment: WebAlignment.words),
+        '[C]prova [G]lunga');
+  });
+
   test('Rivolti, vincoli e grafia sul manuale Si3-Do6', () {
     final sheet = FlowSheet.progression('C Am | Dm, G7 C');
     final entries = sheet.arrange({
@@ -145,6 +184,44 @@ void main() {
     await animate(tester);
     return state;
   }
+
+  testWidgets(
+      'Revisione del testo web senza modificare la bozza prima di Inserisci',
+      (tester) async {
+    final state = await open(tester);
+    await tester.tap(find.text('Cantato · ChordPro'));
+    await animate(tester);
+    await tester.enterText(
+        find.byType(TextField).first, '[Strofa]\nG C\nUna prova');
+    await animate(tester);
+    await tester.tap(find.text('Converti in ChordPro'));
+    await animate(tester);
+    expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        '{comment: Strofa}\n[G]Una [C]prova');
+    await tester.enterText(find.byType(TextField).first, '[G]Una pro[C]va');
+    await animate(tester);
+    final editor =
+        tester.widget<TextField>(find.byType(TextField).first).controller!;
+    editor.selection =
+        TextSelection.collapsed(offset: editor.text.indexOf('[C]') + 1);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(editor.text, '[G]Una pr[C]ova');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await animate(tester);
+    expect(editor.text, '[G]Una pro[C]va');
+    expect(state.hasUnsavedChanges, isFalse);
+    await tester.tap(find.text('Inserisci'));
+    await animate(tester);
+    expect(state.sequence[1].lyric, 'Una pro');
+    expect(state.sequence[2].lyric, 'va');
+    state.undo();
+    expect(state.hasUnsavedChanges, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('L’armonizzazione è facoltativa e si annulla insieme ai bassi',
       (tester) async {

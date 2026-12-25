@@ -2,10 +2,13 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../chord_flow/arrangement.dart';
 import '../chord_flow/sheet.dart';
 import '../chord_flow/theory.dart';
+import '../chord_flow/web_text.dart';
+import 'flow_browser.dart';
 import '../l10n/strings.dart';
 import '../models/entry.dart';
 import '../models/notation.dart';
@@ -35,6 +38,13 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
   final _symbols = TextEditingController();
   final _section = TextEditingController();
   final _pro = TextEditingController();
+  final _review = TextEditingController();
+  final _editorFocus = FocusNode();
+  bool _reviewing = false;
+  bool _browser = false;
+  WebAlignment _alignment = WebAlignment.auto;
+  (String, WebAlignment)? _converted;
+  TextEditingController get _vocalEditor => _reviewing ? _review : _pro;
   final _prefix = TextEditingController();
   final _lyric = TextEditingController();
   final _locked = <int, List<int>>{};
@@ -106,11 +116,13 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
 
   @override
   void dispose() {
+    _editorFocus.dispose();
     for (final controller in [
       _symbol,
       _symbols,
       _section,
       _pro,
+      _review,
       _prefix,
       _lyric
     ]) {
@@ -137,6 +149,8 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
       } on FormatException {
         _pro.text = latin1.decode(data);
       }
+      _reviewing = false;
+      _converted = null;
       _locked.clear();
     } catch (_) {
       if (mounted) {
@@ -175,17 +189,61 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
     return entries;
   }
 
+  void _convert() {
+    final source = (_pro.text, _alignment);
+    if (_converted != source) {
+      _review.value = TextEditingValue(
+          text: webToChordPro(_pro.text, alignment: _alignment),
+          selection: const TextSelection.collapsed(offset: 0));
+      _converted = source;
+      _locked.clear();
+    }
+    setState(() => _reviewing = true);
+    _editorFocus.requestFocus();
+  }
+
+  void _moveSymbol({required bool right}) {
+    final editor = _vocalEditor;
+    final selection = editor.selection;
+    if (!selection.isValid) return;
+    final text = editor.text;
+    final symbol = RegExp(r'\[[^\[\]\r\n]+\]')
+        .allMatches(text)
+        .where((m) => selection.start >= m.start && selection.end <= m.end)
+        .firstOrNull;
+    if (symbol == null) return;
+    final adjacent = right
+        ? text.substring(symbol.end).characters.firstOrNull
+        : text.substring(0, symbol.start).characters.lastOrNull;
+    if (adjacent == null || '[]\r\n'.contains(adjacent)) return;
+    final start = right ? symbol.start : symbol.start - adjacent.length;
+    final end = right ? symbol.end + adjacent.length : symbol.end;
+    final offset = start + (right ? adjacent.length : 0) + 1;
+    final moved = right ? '$adjacent${symbol[0]}' : '${symbol[0]}$adjacent';
+    setState(() {
+      editor.value = TextEditingValue(
+          text: text.replaceRange(start, end, moved),
+          selection: TextSelection.collapsed(offset: offset));
+    });
+  }
+
   Widget _input(TextEditingController controller, String label, String hint,
       {bool multi = false, bool focus = false}) {
     return TextField(
+        key: ObjectKey(controller),
         controller: controller,
+        focusNode: multi ? _editorFocus : null,
+        style: multi
+            ? const TextStyle(
+                fontFamily: 'Courier New', fontSize: 15, height: 1.4)
+            : null,
         autofocus: focus,
-        minLines: multi ? 3 : 1,
-        maxLines: multi ? 5 : 1,
+        minLines: multi ? 6 : 1,
+        maxLines: multi ? 12 : 1,
         onChanged: (_) => setState(() {
               if (controller == _symbols ||
                   controller == _symbol ||
-                  controller == _pro) {
+                  controller == _vocalEditor) {
                 _locked.clear();
                 _harmonize.clear();
                 _fileError = null;
@@ -202,22 +260,99 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
   Widget _inputs() {
     if (_vocal) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _input(
-            _pro,
-            'ChordPro',
-            tr(
-                'Incolla il testo con le sigle [C] e [Am]',
-                'Paste lyrics with [C] and [Am]',
-                'Cole a letra com [C] e [Am]'),
-            multi: true,
-            focus: true),
-        Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-                onPressed: _reading ? null : _import,
-                icon: const Icon(Icons.folder_open),
-                label: Text(tr('Importa file ChordPro', 'Import ChordPro file',
-                    'Importar arquivo ChordPro')))),
+        CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
+                  () => _moveSymbol(right: false),
+              const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
+                  () => _moveSymbol(right: true),
+            },
+            child: _input(
+                _vocalEditor,
+                _reviewing
+                    ? tr('Correggi il ChordPro', 'Review ChordPro',
+                        'Revise o ChordPro')
+                    : tr('Testo web o ChordPro', 'Web text or ChordPro',
+                        'Texto da web ou ChordPro'),
+                tr(
+                    'Incolla il testo con gli accordi sopra le parole o tra parentesi quadre.',
+                    'Paste lyrics with chords above the words or in brackets.',
+                    'Cole a letra com as cifras acima ou entre colchetes.'),
+                multi: true,
+                focus: true)),
+        Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            children: [
+              if (!_reviewing) ...[
+                if (_pro.text.isEmpty)
+                  TextButton.icon(
+                      icon: const Icon(Icons.content_paste, size: 18),
+                      label: Text(tr('Incolla', 'Paste', 'Colar')),
+                      onPressed: () async {
+                        final data =
+                            await Clipboard.getData(Clipboard.kTextPlain);
+                        if (!mounted ||
+                            data?.text == null ||
+                            _pro.text.isNotEmpty) return;
+                        setState(() => _pro.text = data!.text!);
+                        _editorFocus.requestFocus();
+                      }),
+                FilledButton.tonalIcon(
+                    onPressed:
+                        _pro.text.trim().isEmpty || _reading ? null : _convert,
+                    icon: const Icon(Icons.transform, size: 18),
+                    label: Text(tr('Converti in ChordPro',
+                        'Convert to ChordPro', 'Converter em ChordPro'))),
+                DropdownButton<WebAlignment>(
+                    value: _alignment,
+                    items: [
+                      DropdownMenuItem(
+                          value: WebAlignment.auto,
+                          child: Text(
+                              tr('Automatico', 'Automatic', 'Automático'))),
+                      DropdownMenuItem(
+                          value: WebAlignment.columns,
+                          child: Text(tr('Segui gli spazi', 'Keep spacing',
+                              'Manter espaços'))),
+                      DropdownMenuItem(
+                          value: WebAlignment.words,
+                          child: Text(tr(
+                              'Distribuisci sulle parole',
+                              'Spread over words',
+                              'Distribuir pelas palavras'))),
+                    ],
+                    onChanged: (value) => setState(() => _alignment = value!)),
+                TextButton.icon(
+                    onPressed: _reading ? null : _import,
+                    icon: const Icon(Icons.folder_open),
+                    label: Text(tr('Importa file ChordPro',
+                        'Import ChordPro file', 'Importar arquivo ChordPro'))),
+              ] else ...[
+                TextButton.icon(
+                    onPressed: () => setState(() => _reviewing = false),
+                    icon: const Icon(Icons.arrow_back),
+                    label: Text(tr(
+                        'Testo originale', 'Original text', 'Texto original'))),
+                TextButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                          ClipboardData(text: _review.text));
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(state.tr.copied)));
+                      }
+                    },
+                    icon: const Icon(Icons.copy),
+                    label: Text(tr(
+                        'Copia ChordPro', 'Copy ChordPro', 'Copiar ChordPro'))),
+              ],
+            ]),
+        if (_reviewing)
+          Text(tr(
+              'Clicca dentro una sigla e premi Alt + ← / → per spostarla.',
+              'Click inside a chord and press Alt + ← / → to move it.',
+              'Clique na cifra e use Alt + ← / → para movê-la.')),
         if (_fileError != null)
           Text(_fileError!, style: const TextStyle(color: Palette.bassRed)),
       ]);
@@ -446,6 +581,8 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final webText = _vocal && !_reviewing && needsWebConversion(_pro.text);
+    final browserOpen = _browser && _vocal;
     String? error;
     var entries = <Entry>[];
     var chords = <Chord>[];
@@ -457,10 +594,10 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
       } else if (_symbol.text.isNotEmpty) {
         error = _symbol.text;
       }
-    } else {
+    } else if (!webText) {
       try {
         final sheet = _vocal
-            ? FlowSheet.chordPro(_pro.text, language: language)
+            ? FlowSheet.chordPro(_vocalEditor.text, language: language)
             : FlowSheet.progression(_symbols.text, title: _section.text);
         chords = sheet.chords;
         if (chords.isNotEmpty) entries = sheet.arrange(_locked);
@@ -485,165 +622,189 @@ class _ChordFlowDialogState extends State<ChordFlowDialog> {
       next++;
     }
     final valid = entries.isNotEmpty && !_reading && (_melody || !blocked);
+    final editor = Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [
+              const Icon(Icons.piano_outlined, color: Palette.brass),
+              const SizedBox(width: 10),
+              const Text('Chord Flow',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 21)),
+              const Spacer(),
+              if (_vocal)
+                TextButton.icon(
+                    icon: const Icon(Icons.language),
+                    onPressed: () => setState(() => _browser = !_browser),
+                    label: Text(browserOpen
+                        ? tr('Chiudi browser', 'Close browser',
+                            'Fechar navegador')
+                        : 'Browser')),
+              IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close)),
+            ]),
+            Flexible(
+                child: SingleChildScrollView(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                  Padding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 20),
+                      child: SegmentedButton<_Mode>(
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(
+                              value: _Mode.melody,
+                              enabled: _first >= 0,
+                              label: Text(tr('Sulla selezione', 'Selection',
+                                  'Na seleção'))),
+                          ButtonSegment(
+                              value: _Mode.progression,
+                              label: Text(tr('Nuovo giro', 'New progression',
+                                  'Nova progressão'))),
+                          ButtonSegment(
+                              value: _Mode.vocal,
+                              label: Text(tr('Cantato · ChordPro',
+                                  'Vocals · ChordPro', 'Voz · ChordPro'))),
+                        ],
+                        selected: {_mode},
+                        onSelectionChanged: (v) => setState(() {
+                          _mode = v.single;
+                          _locked.clear();
+                        }),
+                      )),
+                  KeyedSubtree(key: ValueKey(_mode), child: _inputs()),
+                  if (!_melody && _insertAt < state.sequence.length)
+                    CheckboxListTile(
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        contentPadding: EdgeInsets.zero,
+                        value: _append,
+                        onChanged: (v) => setState(() => _append = v!),
+                        title: Text(tr('Inserisci in fondo al brano',
+                            'Append at end', 'Inserir no fim')),
+                        subtitle: Text(_append
+                            ? ''
+                            : tr(
+                                'Inserimento dopo il blocco $_insertAt',
+                                'Insert after block $_insertAt',
+                                'Inserir após o bloco $_insertAt'))),
+                  if (error != null)
+                    Text(
+                        '${tr("Sigla non riconosciuta", "Unknown chord", "Cifra desconhecida")}  «$error»',
+                        style: const TextStyle(color: Palette.bassRed)),
+                  if (blocked && !_melody)
+                    Text(
+                        tr(
+                            'Il punto scelto divide un giro di bassi. Scegli la fine del brano.',
+                            'This splits a bass group. Append at end.',
+                            'O ponto divide um grupo de baixos. Insira no fim.'),
+                        style: const TextStyle(color: Palette.bassRed)),
+                  if (webText)
+                    Text(tr(
+                        'Righe di accordi rilevate. Converti per controllare gli abbinamenti.',
+                        'Chord lines detected. Convert to check placement.',
+                        'Linhas de acordes detectadas. Converta para conferir.'))
+                  else if (_vocal && chords.isEmpty && error == null)
+                    Text(tr(
+                        'Scrivi la sigla prima della sillaba, ad esempio [C]la [G7]la.',
+                        'Put chords before syllables, e.g. [C]la [G7]la.',
+                        'Use a cifra antes da sílaba, por exemplo [C]la [G7]la.')),
+                  if (entries.isNotEmpty) ...[
+                    if (showBass)
+                      CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          value: _addBass && !blocked,
+                          onChanged: blocked
+                              ? null
+                              : (v) => setState(() => _addBass = v!),
+                          title: Text(blocked
+                              ? tr(
+                                  'Bassi esistenti mantenuti',
+                                  'Keep existing bass',
+                                  'Baixos existentes mantidos')
+                              : tr(
+                                  'Aggiungi i bassi Stradella suggeriti',
+                                  'Add suggested Stradella bass',
+                                  'Incluir baixos Stradella sugeridos'))),
+                    if (chords.length > 1 && !_melody)
+                      Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(children: [
+                            const Icon(Icons.circle,
+                                color: Color(0xff46bb8c), size: 12),
+                            Text(tr('  Dito fermo      ', '  Hold      ',
+                                '  Dedo parado      ')),
+                            const Icon(Icons.circle,
+                                color: Color(0xffe58042), size: 12),
+                            Text(tr('  Dito da spostare', '  Move',
+                                '  Mover o dedo')),
+                          ])),
+                    for (final (i, e) in entries.indexed)
+                      if (e.isText)
+                        Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(e.label!,
+                                style: TextStyle(
+                                    fontWeight: e.lyric == null
+                                        ? FontWeight.bold
+                                        : FontWeight.normal)))
+                      else
+                        _preview(e, i == 0 ? null : entries[i - 1], indices[i]!,
+                            chords[indices[i]!], bass[i]),
+                  ],
+                ]))),
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(state.tr.cancel)),
+              const SizedBox(width: 12),
+              FilledButton.icon(
+                  icon: const Icon(Icons.check, size: 18),
+                  label: Text(_melody
+                      ? tr('Applica', 'Apply', 'Aplicar')
+                      : tr('Inserisci', 'Insert', 'Inserir')),
+                  onPressed: valid
+                      ? () => Navigator.pop(
+                          context,
+                          Arrangement(
+                              start: _start,
+                              insert: !_melody,
+                              melody: entries,
+                              bass: _addBass ? bass.values.toList() : []))
+                      : null),
+            ]),
+          ]),
+    );
     return Dialog(
+        insetPadding: const EdgeInsets.all(16),
         backgroundColor: Palette.panel,
         child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 790, maxHeight: 720),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(children: [
-                      const Icon(Icons.piano_outlined, color: Palette.brass),
-                      const SizedBox(width: 10),
-                      const Text('Chord Flow',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 21)),
-                      const Spacer(),
-                      IconButton(
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close)),
-                    ]),
-                    Flexible(
-                        child: SingleChildScrollView(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                          Padding(
-                              padding:
-                                  const EdgeInsets.only(top: 8, bottom: 20),
-                              child: SegmentedButton<_Mode>(
-                                showSelectedIcon: false,
-                                segments: [
-                                  ButtonSegment(
-                                      value: _Mode.melody,
-                                      enabled: _first >= 0,
-                                      label: Text(tr('Sulla selezione',
-                                          'Selection', 'Na seleção'))),
-                                  ButtonSegment(
-                                      value: _Mode.progression,
-                                      label: Text(tr(
-                                          'Nuovo giro',
-                                          'New progression',
-                                          'Nova progressão'))),
-                                  ButtonSegment(
-                                      value: _Mode.vocal,
-                                      label: Text(tr(
-                                          'Cantato · ChordPro',
-                                          'Vocals · ChordPro',
-                                          'Voz · ChordPro'))),
-                                ],
-                                selected: {_mode},
-                                onSelectionChanged: (v) => setState(() {
-                                  _mode = v.single;
-                                  _locked.clear();
-                                }),
-                              )),
-                          KeyedSubtree(key: ValueKey(_mode), child: _inputs()),
-                          if (!_melody && _insertAt < state.sequence.length)
-                            CheckboxListTile(
-                                dense: true,
-                                controlAffinity:
-                                    ListTileControlAffinity.leading,
-                                contentPadding: EdgeInsets.zero,
-                                value: _append,
-                                onChanged: (v) => setState(() => _append = v!),
-                                title: Text(tr('Inserisci in fondo al brano',
-                                    'Append at end', 'Inserir no fim')),
-                                subtitle: Text(_append
-                                    ? ''
-                                    : tr(
-                                        'Inserimento dopo il blocco $_insertAt',
-                                        'Insert after block $_insertAt',
-                                        'Inserir após o bloco $_insertAt'))),
-                          if (error != null)
-                            Text(
-                                '${tr("Sigla non riconosciuta", "Unknown chord", "Cifra desconhecida")}  «$error»',
-                                style: const TextStyle(color: Palette.bassRed)),
-                          if (blocked && !_melody)
-                            Text(
-                                tr(
-                                    'Il punto scelto divide un giro di bassi. Scegli la fine del brano.',
-                                    'This splits a bass group. Append at end.',
-                                    'O ponto divide um grupo de baixos. Insira no fim.'),
-                                style: const TextStyle(color: Palette.bassRed)),
-                          if (_vocal && chords.isEmpty && error == null)
-                            Text(tr(
-                                'Scrivi la sigla prima della sillaba, ad esempio [C]la [G7]la.',
-                                'Put chords before syllables, e.g. [C]la [G7]la.',
-                                'Use a cifra antes da sílaba, por exemplo [C]la [G7]la.')),
-                          if (entries.isNotEmpty) ...[
-                            if (showBass)
-                              CheckboxListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  controlAffinity:
-                                      ListTileControlAffinity.leading,
-                                  value: _addBass && !blocked,
-                                  onChanged: blocked
-                                      ? null
-                                      : (v) => setState(() => _addBass = v!),
-                                  title: Text(blocked
-                                      ? tr(
-                                          'Bassi esistenti mantenuti',
-                                          'Keep existing bass',
-                                          'Baixos existentes mantidos')
-                                      : tr(
-                                          'Aggiungi i bassi Stradella suggeriti',
-                                          'Add suggested Stradella bass',
-                                          'Incluir baixos Stradella sugeridos'))),
-                            if (chords.length > 1 && !_melody)
-                              Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 8),
-                                  child: Row(children: [
-                                    const Icon(Icons.circle,
-                                        color: Color(0xff46bb8c), size: 12),
-                                    Text(tr('  Dito fermo      ',
-                                        '  Hold      ', '  Dedo parado      ')),
-                                    const Icon(Icons.circle,
-                                        color: Color(0xffe58042), size: 12),
-                                    Text(tr('  Dito da spostare', '  Move',
-                                        '  Mover o dedo')),
-                                  ])),
-                            for (final (i, e) in entries.indexed)
-                              if (e.isText)
-                                Padding(
-                                    padding: const EdgeInsets.only(top: 6),
-                                    child: Text(e.label!,
-                                        style: TextStyle(
-                                            fontWeight: e.lyric == null
-                                                ? FontWeight.bold
-                                                : FontWeight.normal)))
-                              else
-                                _preview(e, i == 0 ? null : entries[i - 1],
-                                    indices[i]!, chords[indices[i]!], bass[i]),
-                          ],
-                        ]))),
-                    const SizedBox(height: 12),
-                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: Text(state.tr.cancel)),
-                      const SizedBox(width: 12),
-                      FilledButton.icon(
-                          icon: const Icon(Icons.check, size: 18),
-                          label: Text(_melody
-                              ? tr('Applica', 'Apply', 'Aplicar')
-                              : tr('Inserisci', 'Insert', 'Inserir')),
-                          onPressed: valid
-                              ? () => Navigator.pop(
-                                  context,
-                                  Arrangement(
-                                      start: _start,
-                                      insert: !_melody,
-                                      melody: entries,
-                                      bass:
-                                          _addBass ? bass.values.toList() : []))
-                              : null),
-                    ]),
-                  ]),
-            )));
+            constraints: BoxConstraints(
+                maxWidth: browserOpen ? 1760 : 790,
+                maxHeight: browserOpen ? double.infinity : 780),
+            child: Row(children: [
+              if (browserOpen) ...[
+                Expanded(
+                    child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: FlowBrowser(
+                            tr: tr,
+                            onClose: () => setState(() => _browser = false)))),
+                const VerticalDivider(width: 1, color: Palette.brassDim),
+              ],
+              if (browserOpen)
+                SizedBox(
+                    width: (MediaQuery.sizeOf(context).width * .45)
+                        .clamp(496.0, 740.0),
+                    child: editor)
+              else
+                Expanded(child: editor),
+            ])));
   }
 }
