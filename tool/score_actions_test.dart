@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,7 @@ import '../lib/models/notation.dart';
 import '../lib/models/saved_song.dart';
 import '../lib/services/song_pdf.dart';
 import '../lib/state/app_state.dart';
+import '../lib/widgets/bass_board.dart';
 import '../lib/widgets/desktop_score.dart';
 
 // Solo il rasterizzatore nativo è sostituito. Le coordinate cliccabili
@@ -42,7 +44,8 @@ AppState example() {
   return state;
 }
 
-Future<void> mount(WidgetTester tester, AppState state) async {
+Future<void> mount(WidgetTester tester, AppState state,
+    {bool withBoard = false}) async {
   await tester.binding.setSurfaceSize(const Size(1400, 900));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(MaterialApp(
@@ -50,7 +53,17 @@ Future<void> mount(WidgetTester tester, AppState state) async {
           body: AnimatedBuilder(
               animation: state,
               builder: (_, __) => DesktopScore(
-                  editor: const SizedBox(),
+                  editor: withBoard
+                      ? BassBoard(
+                          italian: state.italian,
+                          labelStyle: const TextStyle(),
+                          fitHeight: true,
+                          highlighted: state.highlightedBassCodes,
+                          onTap: (code) {
+                            if (!state.bassMode) state.toggleBassMode();
+                            state.onBassTap(code);
+                          })
+                      : const SizedBox(),
                   state: state,
                   revision: state.documentRevision,
                   title: state.loadedName ?? 'Prova',
@@ -137,6 +150,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
     }
+
     await tester.tap(find.text('Nuovo spartito'));
     await animateDialog();
     await tester.tap(find.text('Annulla'));
@@ -159,6 +173,87 @@ void main() {
     expect(s.isEmpty, isTrue);
     expect(s.loadedName, isNull);
     expect(s.songs.single.bassEntries.single.basses, [12]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'I pulsanti Stradella compilano solo la bozza della miniatura attiva',
+      (tester) async {
+    final previous = PrintingPlatform.instance;
+    PrintingPlatform.instance = _Printing();
+    addTearDown(() {
+      PrintingPlatform.instance = previous;
+    });
+    final s = example()..practiceMode = true;
+    await mount(tester, s, withBoard: true);
+    final diagram = find.byKey(const ValueKey('bass-diagram-0-1'));
+    final field = find.byKey(const ValueKey('score-bass-input'));
+    TextField input() => tester.widget<TextField>(field);
+    Future<void> open() async {
+      await tester.pump(const Duration(milliseconds: 200));
+      for (var n = 0; n < 80 && diagram.evaluate().isEmpty; n++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.tap(diagram);
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tap(diagram);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+    }
+
+    Future<void> press(int code) async {
+      await tester.tap(find.byKey(ValueKey('stradella-$code')),
+          kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await open();
+    expect(input().controller!.text, 'C CM');
+    final before = s.documentRevision;
+    await press(19);
+    expect(input().controller!.text.trim(), 'G');
+    await press(55);
+    await press(55);
+    expect(input().controller!.text.trim(), 'G G7 G7');
+    expect(input().focusNode!.hasFocus, isTrue);
+    expect(s.bassMode, isFalse);
+    expect(s.bassSeq, isEmpty);
+    expect(s.documentRevision, before);
+    await tester.tap(find.byKey(const ValueKey('guide-bass-backspace')));
+    await tester.pump();
+    expect(input().controller!.text.trim(), 'G G7');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(s.hasUnsavedChanges, isFalse);
+    expect(s.canUndo, isFalse);
+    await open();
+    await press(12);
+    await press(24);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(s.bassSeq.map((e) => e.anchorStart), [1, 2]);
+    expect(s.bassSeq.first.basses, [12, 24]);
+    expect(s.bassMode, isFalse);
+    await open();
+    await press(19);
+    expect(input().controller!.text.trim(), 'C CM G');
+    await tester.enterText(field, 'C CM G CM');
+    input().controller!.selection =
+        const TextSelection(baseOffset: 5, extentOffset: 6);
+    await press(9);
+    expect(input().controller!.text.trim(), 'C CM c# CM');
+    await tester.tap(find.byTooltip('Applica'));
+    await tester.pump();
+    expect(s.bassSeq.first.basses, [12, 24, 9, 24]);
+    s.undo();
+    expect(s.bassSeq.first.basses, [12, 24]);
+    await tester.pump();
+    await press(19);
+    expect(s.bassMode, isTrue);
+    expect(s.bassSeq.first.basses, [12, 24]);
     await tester.pumpWidget(const SizedBox());
   });
 

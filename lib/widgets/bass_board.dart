@@ -4,6 +4,22 @@ import 'package:flutter/services.dart';
 import '../models/notation.dart';
 import '../theme.dart';
 
+/// Durante l'editing di una miniatura, i pulsanti scrivono nella bozza
+/// anziché passare alla normale modalità di inserimento dei bassi.
+class BassDraftInput extends InheritedWidget {
+  const BassDraftInput({super.key, required this.onButton, required this.highlighted,
+    required this.flat, required super.child});
+
+  final ValueChanged<int>? onButton;
+  final Set<int> highlighted;
+  final bool flat;
+
+  @override
+  bool updateShouldNotify(BassDraftInput oldWidget) =>
+      oldWidget.onButton != onButton || oldWidget.flat != flat ||
+      oldWidget.highlighted != highlighted;
+}
+
 /// Bottoniera bassi Stradella (72 bassi, stile FR-1X): 12 righe ordinate
 /// per quinte × 6 colonne (contrabbasso, basso, Magg, min, 7ª, dim).
 /// Le colonne sono sfalsate in diagonale come sullo strumento e i bassi
@@ -14,9 +30,10 @@ class BassBoard extends StatefulWidget {
   final ValueChanged<int> onTap;
   final bool fitHeight;
   final Set<int> highlighted;
+  final TextStyle? labelStyle;
 
   const BassBoard({super.key, required this.italian, required this.onTap,
-    this.fitHeight = false, this.highlighted = const {}});
+    this.fitHeight = false, this.highlighted = const {}, this.labelStyle});
 
   @override
   State<BassBoard> createState() => _BassBoardState();
@@ -68,8 +85,11 @@ class _BassBoardState extends State<BassBoard> {
 
   @override
   Widget build(BuildContext context) {
+    final input = context.dependOnInheritedWidgetOfExactType<BassDraftInput>();
+    final draft = input?.onButton == null ? null : input;
+    final style = widget.labelStyle ?? mono(weight: FontWeight.w700);
     final totalH = 12 * rowH + 5 * diag;
-    return LayoutBuilder(
+    return TextFieldTapRegion(enabled: draft != null, child: LayoutBuilder(
       builder: (context, constraints) {
         final scale = widget.fitHeight
             ? ((constraints.maxHeight - 26) / totalH).clamp(0.58, 1.0)
@@ -95,7 +115,7 @@ class _BassBoardState extends State<BassBoard> {
           ),
           child: Column(
             children: [
-              _header(),
+              _header(style),
               Expanded(
                 child: SingleChildScrollView(
                   controller: _scroll,
@@ -109,7 +129,7 @@ class _BassBoardState extends State<BassBoard> {
                             Positioned(
                               left: type * colW + (colW - diameter) / 2,
                               top: _topOf(r, type) * scale,
-                              child: _button(kStradellaFifths[r], type, diameter),
+                              child: _button(kStradellaFifths[r], type, diameter, draft, style),
                             ),
                       ],
                     ),
@@ -120,11 +140,11 @@ class _BassBoardState extends State<BassBoard> {
           ),
         );
       },
-    );
+    ));
   }
 
   /// Intestazione colonne: 3ª  B  M  m  7  d
-  Widget _header() {
+  Widget _header(TextStyle style) {
     return Container(
       height: 26,
       decoration: const BoxDecoration(
@@ -137,9 +157,9 @@ class _BassBoardState extends State<BassBoard> {
             Expanded(
               child: Center(
                 child: Text(l,
-                    style: mono(
-                        size: 11,
-                        weight: FontWeight.w700,
+                    style: style.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
                         color: Palette.muted)),
               ),
             ),
@@ -148,9 +168,10 @@ class _BassBoardState extends State<BassBoard> {
     );
   }
 
-  Widget _button(int pc, int type, double diameter) {
+  Widget _button(int pc, int type, double diameter, BassDraftInput? draft, TextStyle style) {
     final code = type * 12 + pc;
-    final label = bassLabel(code, italian: widget.italian);
+    final label = bassLabel(code, italian: widget.italian, flat: draft?.flat ?? false);
+    final highlighted = (draft?.highlighted ?? widget.highlighted).contains(code);
     final isBassCol = type == 1;
     // "Fossette" di riferimento come sullo strumento: Do (principale),
     // Mi e Lab (secondarie) sulla colonna dei bassi.
@@ -158,13 +179,15 @@ class _BassBoardState extends State<BassBoard> {
     final isRefBass = isBassCol && (pc == 4 || pc == 8);
     return Semantics(
       button: true,
-      selected: widget.highlighted.contains(code),
+      selected: highlighted,
       label: label,
       child: InkWell(
+        key: ValueKey('stradella-$code'),
+        canRequestFocus: draft == null,
         customBorder: const CircleBorder(),
         onTap: () {
           HapticFeedback.lightImpact();
-          widget.onTap(code);
+          (draft?.onButton ?? widget.onTap)(code);
         },
         child: Container(
           width: diameter,
@@ -175,7 +198,7 @@ class _BassBoardState extends State<BassBoard> {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: widget.highlighted.contains(code)
+              colors: highlighted
                   ? const [Palette.brass, Palette.brassDeep]
                   : isBassCol
                   ? const [Color(0xFF4A3D28), Palette.blackMid, Palette.blackBot]
@@ -207,10 +230,10 @@ class _BassBoardState extends State<BassBoard> {
                   padding: const EdgeInsets.symmetric(horizontal: 3),
                   child: Text(
                     label,
-                    style: mono(
-                      size: isBassCol ? 13 : 11,
-                      weight: isBassCol ? FontWeight.w800 : FontWeight.w700,
-                      color: widget.highlighted.contains(code)
+                    style: style.copyWith(
+                      fontSize: isBassCol ? 13 : 11,
+                      fontWeight: isBassCol ? FontWeight.w800 : FontWeight.w700,
+                      color: highlighted
                           ? Palette.bg : (isBassCol ? Palette.brass : Palette.ivory),
                     ),
                   ),

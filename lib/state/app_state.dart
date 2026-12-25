@@ -671,9 +671,9 @@ class AppState extends ChangeNotifier {
 
   /// Tocco su un bottone della bottoniera: suona e — se c'è un appunto
   /// selezionato o un intervallo scelto — aggiunge il bottone al giro.
-  void onBassTap(int code) {
+  void onBassTap(int code, {bool previewOnly = false}) {
     _playBassCode(code);
-    if (practiceMode) return;
+    if (previewOnly || practiceMode) return;
     appendBassPattern([code]);
   }
 
@@ -759,7 +759,10 @@ class AppState extends ChangeNotifier {
     final hint = vocalHintAt(index);
     if (hint == null) return false;
     if (codes.isEmpty && !hint.written) return true;
-    if (listEquals(codes, hint.pattern.basses) && setEquals(flats, hint.pattern.flats)) {
+    // Un giro suonato e confermato diventa scritto anche se coincide
+    // con il suggerimento iniziale.
+    if (hint.written && listEquals(codes, hint.pattern.basses) &&
+        setEquals(flats, hint.pattern.flats)) {
       return true;
     }
     final indices = wholeBlock ? vocalBassTargets(index) : [index];

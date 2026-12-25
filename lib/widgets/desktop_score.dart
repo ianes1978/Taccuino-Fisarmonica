@@ -19,6 +19,7 @@ import 'score_entry_editor.dart';
 import 'score_gaps.dart';
 import 'score_print.dart';
 import 'new_score.dart';
+import 'bass_board.dart';
 import '../services/song_pdf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -68,6 +69,8 @@ class _DesktopScoreState extends State<DesktopScore> {
   List<ScoreRegion> _diagrams = [];
   List<ScoreRegion> _bassDiagrams = [];
   ({ScoreRegion hit, int index, int count, int span, int revision})? _guideEdit;
+  bool _usedBassButtons = false;
+  bool _flatBassButtons = false;
   bool _wholeBlock = true;
   bool _scoreOnly = false;
   int? _columnChoice;
@@ -117,7 +120,46 @@ class _DesktopScoreState extends State<DesktopScore> {
   int _suggestion = 0;
   bool get _bassInput => !_writing && (_guideEdit != null ||
       (widget.state.bassMode && widget.state.hasBassRange));
-  bool get _bassDraft => _bassInput && _bassText.text.trim() != _originalBass;
+  bool get _bassDraft => _bassInput && (_bassText.text.trim() != _originalBass ||
+      (_guideEdit != null && _usedBassButtons));
+
+  void _buttonDraft(String text, int caret) {
+    _bassText.value = TextEditingValue(text: text,
+        selection: TextSelection.collapsed(offset: caret));
+    setState(() {
+      _usedBassButtons = true;
+      _bassInvalid = false;
+      _suggestion = 0;
+    });
+    _bassFocus.requestFocus();
+  }
+
+  void _pressGuideBass(int code) {
+    final guide = _guideEdit;
+    if (guide == null || guide.revision != widget.state.documentRevision) return;
+    widget.state.onBassTap(code, previewOnly: true);
+    final label = bassLabel(code, italian: widget.state.italian, flat: _flatBassButtons);
+    final text = _bassText.text;
+    final selection = _bassText.selection;
+    var start = selection.isValid ? selection.start : text.length;
+    var end = selection.isValid ? selection.end : text.length;
+    // Nel mezzo di una sigla sostituisci il bottone intero, senza
+    // separare l'alterazione o la qualità dell'accordo dalla nota.
+    if (start != end || (start > 0 && end < text.length &&
+        text[start - 1].trim().isNotEmpty && text[end].trim().isNotEmpty)) {
+      while (start > 0 && text[start - 1].trim().isNotEmpty) { start--; }
+      while (end < text.length && text[end].trim().isNotEmpty) { end++; }
+    }
+    final before = text.substring(0, start).trimRight();
+    final after = text.substring(end).trimLeft();
+    final prefix = before.isEmpty ? '$label ' : '$before $label ';
+    _buttonDraft(prefix + after, prefix.length);
+  }
+
+  void _removeLastGuideBass() {
+    final text = _bassText.text.trimRight().replaceFirst(RegExp(r'\S+$'), '');
+    _buttonDraft(text, text.length);
+  }
 
   ({int start, int end, List<String> items}) _bassSuggestions() {
     final value = _bassText.value;
@@ -166,10 +208,14 @@ class _DesktopScoreState extends State<DesktopScore> {
       _guideEdit = (hit: hit, index: index, count: targets.length,
           span: hint.pattern.anchorSpan, revision: state.documentRevision);
       _wholeBlock = true;
+      _usedBassButtons = false;
+      _flatBassButtons = hint.pattern.flats.isNotEmpty ||
+          (state.sequence[index].harmony?.contains(RegExp(r'[A-G][b♭]')) ?? false);
       _inputRange = null;
       _originalBass = formatBassPattern(hint.pattern, italian: state.italian);
       _bassText.value = TextEditingValue(text: _originalBass,
-          selection: TextSelection.collapsed(offset: _originalBass.length));
+          selection: TextSelection(baseOffset: hint.written ? _originalBass.length : 0,
+              extentOffset: _originalBass.length));
       _bassInvalid = false;
       _suggestion = 0;
     });
@@ -179,6 +225,7 @@ class _DesktopScoreState extends State<DesktopScore> {
   }
 
   void _cancelBass() {
+    _usedBassButtons = false;
     _bassText.text = _originalBass;
     _applyBass(finish: true);
   }
@@ -606,6 +653,11 @@ class _DesktopScoreState extends State<DesktopScore> {
           Expanded(child: Text('${tr("Bassi","Bass","Baixos")} · $symbol'
             '${guide.span > 1 ? " · ${guide.span} ${tr("voci","entries","itens")}" : ""}',
             style: const TextStyle(color: Color(0xff74251c), fontWeight: FontWeight.bold))),
+          IconButton(key: const ValueKey('guide-bass-backspace'),
+            visualDensity: VisualDensity.compact,
+            tooltip: tr('Togli ultimo pulsante','Remove last button','Retirar último botão'),
+            icon: const Icon(Icons.backspace_outlined, color: Colors.black54, size: 18),
+            onPressed: _bassText.text.trim().isEmpty ? null : _removeLastGuideBass),
           IconButton(visualDensity: VisualDensity.compact, tooltip: state.tr.cancel,
             icon: const Icon(Icons.close, color: Colors.black54, size: 18),
             onPressed: _cancelBass),
@@ -615,6 +667,7 @@ class _DesktopScoreState extends State<DesktopScore> {
         ]),
         TextField(
         key: const ValueKey('score-bass-input'), controller: _bassText,
+        selectAllOnFocus: guide == null ? null : false,
         focusNode: _bassFocus, autofocus: true, maxLines: 1,
         style: const TextStyle(color: Color(0xff942538), fontSize: 14),
         cursorColor: const Color(0xffa52537), onEditingComplete: () {},
@@ -628,6 +681,13 @@ class _DesktopScoreState extends State<DesktopScore> {
           focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xffa52537))))),
         ValueListenableBuilder<TextEditingValue>(valueListenable: _bassText, builder: (_, __, ___) {
           final items = _bassSuggestions().items;
+          if (items.isEmpty && guide != null && !_bassInvalid) {
+            return Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              child: Text(_scoreOnly
+                ? tr('Mostra la fisarmonica per usare i bassi', 'Show the accordion to use bass buttons', 'Mostre o acordeão para usar os baixos')
+                : tr('Scrivi qui o premi i bassi a sinistra', 'Type here or use the bass buttons on the left', 'Digite aqui ou toque nos baixos à esquerda'),
+                style: const TextStyle(fontSize: 12, color: Color(0xff745045))));
+          }
           if (items.isEmpty) return const SizedBox.shrink();
           return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
             for (var i = 0; i < items.length; i++)
@@ -1123,7 +1183,12 @@ class _DesktopScoreState extends State<DesktopScore> {
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): state.redo,
     }, child: Focus(child: Row(children: [
       Visibility(visible: !_scoreOnly, maintainState:true,
-        child:SizedBox(width: editorWidth, child: widget.editor)),
+        child:SizedBox(width: editorWidth, child: BassDraftInput(
+          onButton: _guideEdit == null ? null : _pressGuideBass,
+          flat: _flatBassButtons,
+          highlighted: _guideEdit == null ? const {} :
+              parseBassPattern(_bassText.text)?.codes.toSet() ?? const {},
+          child: widget.editor))),
       if (!_scoreOnly) MouseRegion(cursor: SystemMouseCursors.resizeColumn,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
