@@ -18,6 +18,7 @@ import 'text_prompt.dart';
 import 'score_entry_editor.dart';
 import 'score_gaps.dart';
 import 'score_print.dart';
+import 'new_score.dart';
 import '../services/song_pdf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -27,15 +28,17 @@ typedef _Document = ({
   VocalLayout vocalLayout, BassGuide bassGuide
 });
 
-typedef _Rendered = ({Uint8List bytes, List<ScoreRegion> regions, List<ScoreRegion> diagrams});
+typedef _Rendered = ({Uint8List bytes, List<ScoreRegion> regions, List<ScoreRegion> diagrams,
+  List<ScoreRegion> bassDiagrams});
 Future<_Rendered> _render(_Document song) async {
   final regions = <ScoreRegion>[];
   final diagrams = <ScoreRegion>[];
+  final bassDiagrams = <ScoreRegion>[];
   final bytes = await buildSongPdf(entries: song.melody, bassEntries: song.bass,
       vocalLayout:song.vocalLayout, diagramRegions:diagrams,
-      bassGuide:song.bassGuide,
+      bassGuide:song.bassGuide, bassDiagramRegions:bassDiagrams,
       heading: song.title, italian: song.italian, language: song.language, regions: regions);
-  return (bytes: bytes, regions: regions, diagrams:diagrams);
+  return (bytes: bytes, regions: regions, diagrams:diagrams, bassDiagrams:bassDiagrams);
 }
 
 class DesktopScore extends StatefulWidget {
@@ -43,10 +46,13 @@ class DesktopScore extends StatefulWidget {
   final AppState state;
   final int revision;
   final String title;
-  final VoidCallback onSave;
-  final VoidCallback onSaveAs;
+  final FutureOr<void> Function() onSave;
+  final FutureOr<void> Function() onSaveAs;
   const DesktopScore({super.key, required this.editor, required this.state,
     required this.revision, required this.title, required this.onSave, required this.onSaveAs});
+
+  static bool finishInput(BuildContext context) =>
+      context.findAncestorStateOfType<_DesktopScoreState>()?._acceptInput() ?? true;
 
   @override
   State<DesktopScore> createState() => _DesktopScoreState();
@@ -60,6 +66,9 @@ class _DesktopScoreState extends State<DesktopScore> {
   int? _printRevision;
   List<ScoreRegion> _regions = [];
   List<ScoreRegion> _diagrams = [];
+  List<ScoreRegion> _bassDiagrams = [];
+  ({ScoreRegion hit, int index, int count, int span, int revision})? _guideEdit;
+  bool _wholeBlock = true;
   bool _scoreOnly = false;
   int? _columnChoice;
 
@@ -106,7 +115,8 @@ class _DesktopScoreState extends State<DesktopScore> {
   (int, int)? _inputRange;
   String _originalBass = '';
   int _suggestion = 0;
-  bool get _bassInput => !_writing && widget.state.bassMode && widget.state.hasBassRange;
+  bool get _bassInput => !_writing && (_guideEdit != null ||
+      (widget.state.bassMode && widget.state.hasBassRange));
   bool get _bassDraft => _bassInput && _bassText.text.trim() != _originalBass;
 
   ({int start, int end, List<String> items}) _bassSuggestions() {
@@ -132,20 +142,72 @@ class _DesktopScoreState extends State<DesktopScore> {
     _bassFocus.requestFocus();
   }
 
+  bool _acceptInput() => _applyBass(finish: true) && _finish();
+
+  Future<void> _newScore() async {
+    if (!_acceptInput()) return;
+    final opened = await requestNewScore(context, widget.state, widget.onSave, widget.onSaveAs);
+    if (!opened || !mounted) return;
+    _scoreFocus.requestFocus();
+  }
+
+  void _editGuide(ScoreRegion hit) {
+    final state = widget.state;
+    if (!_ready || !_acceptInput() || state.documentRevision != widget.revision) return;
+    final targets = state.vocalBassTargets(hit.index);
+    final selected = state.selected;
+    final index = selected != null && targets.contains(selected) ? selected : hit.index;
+    final hint = state.vocalHintAt(index);
+    if (hint == null) return;
+    if (state.isPlaying) state.stopPlayback();
+    if (state.bassMode) state.toggleBassMode();
+    if (state.selected != index) state.selectEntry(index);
+    setState(() {
+      _guideEdit = (hit: hit, index: index, count: targets.length,
+          span: hint.pattern.anchorSpan, revision: state.documentRevision);
+      _wholeBlock = true;
+      _inputRange = null;
+      _originalBass = formatBassPattern(hint.pattern, italian: state.italian);
+      _bassText.value = TextEditingValue(text: _originalBass,
+          selection: TextSelection.collapsed(offset: _originalBass.length));
+      _bassInvalid = false;
+      _suggestion = 0;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _guideEdit != null) _bassFocus.requestFocus();
+    });
+  }
+
+  void _cancelBass() {
+    _bassText.text = _originalBass;
+    _applyBass(finish: true);
+  }
+
   bool _applyBass({bool finish = false}) {
     if (!_bassInput) return true;
+    final guide = _guideEdit;
     if (_bassDraft) {
       final parsed = _bassText.text.trim().isEmpty
           ? (codes: <int>[], flats: <int>{}) : parseBassPattern(_bassText.text);
-      if (parsed == null || !widget.state.setScoreBassPattern(parsed.codes, flats: parsed.flats)) {
+      final accepted = parsed != null && (guide == null
+          ? widget.state.setScoreBassPattern(parsed.codes, flats: parsed.flats)
+          : guide.revision == widget.state.documentRevision &&
+              widget.state.editVocalBass(guide.index, parsed.codes,
+                  flats: parsed.flats, wholeBlock: _wholeBlock));
+      if (!accepted) {
         setState(() => _bassInvalid = true);
         _bassFocus.requestFocus();
         return false;
       }
     }
     _originalBass = _bassText.text.trim();
-    setState(() => _bassInvalid = false);
-    if (finish) {
+    setState(() {
+      _bassInvalid = false;
+      _guideEdit = null;
+    });
+    if (guide != null) {
+      _scoreFocus.requestFocus();
+    } else if (finish) {
       widget.state.finishScoreBassRange();
       _scoreFocus.requestFocus();
     }
@@ -342,8 +404,7 @@ class _DesktopScoreState extends State<DesktopScore> {
     if (_bassInput) {
       if (event is KeyDownEvent) {
         if (event.logicalKey == LogicalKeyboardKey.escape) {
-          _bassText.text = _originalBass;
-          _applyBass(finish: true);
+          _cancelBass();
           return KeyEventResult.handled;
         }
         if (_bassFocus.hasFocus) {
@@ -513,23 +574,45 @@ class _DesktopScoreState extends State<DesktopScore> {
 
   Widget _bassField(BoxConstraints pane) {
     final state = widget.state;
+    final guide = _guideEdit;
     final group = state.selectedBass;
     final label = _regions.where((r) => r.bass && r.index == group).firstOrNull;
-    final note = label ?? _regions.where((r) =>
+    final note = guide?.hit ?? label ?? _regions.where((r) =>
       !r.bass && r.index == state.bassSelStart).firstOrNull;
     final at = (page: note?.page ?? 0, rect: note == null
         ? const Rect.fromLTWH(.054, .05, 0, 0)
         : Rect.fromLTWH(note.x, note.y + note.h, 0, 0));
-    final position = _fieldGeometry(pane.maxWidth, at: at).rect;
-    final width = math.min(255.0, pane.maxWidth - 8);
+    final geometry = _fieldGeometry(pane.maxWidth, at: at);
+    final position = geometry.rect;
+    final width = math.min(guide == null ? 255.0 : 310.0, pane.maxWidth - 8);
+    final language = resolveLanguageCode(state.uiLang);
+    String tr(String it, String en, String pt) =>
+        language == 'it' ? it : language == 'pt' ? pt : en;
+    final symbol = guide == null ? '' : state.sequence[guide.index].harmony;
+    final below = position.top + 4 - (_scroll.hasClients ? _scroll.offset : 0);
+    final height = guide == null ? 90.0 : _bassInvalid ? 164.0 : 140.0;
+    final above = below - (note?.h ?? 0) * geometry.scale * PdfPageFormat.a4.height - height;
+    final top = guide != null && below + height > pane.maxHeight ? above : below;
     final sample = state.italian ? 'Do DoM Sol7' : 'C CM G7';
     return Positioned(
       left: position.left.clamp(4.0, pane.maxWidth - width - 4).toDouble(),
-      top: (position.top + 6 - (_scroll.hasClients ? _scroll.offset : 0))
-          .clamp(0.0, math.max(0.0, pane.maxHeight - 90)).toDouble(),
+      top: top.clamp(0.0, math.max(0.0, pane.maxHeight - height)).toDouble(),
       width: width,
-      child: TextFieldTapRegion(child: Material(color: Colors.white, child: Column(
+      child: TextFieldTapRegion(child: Material(color: Colors.white,
+        elevation: guide == null ? 0 : 7, child: Column(
         mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (guide != null) Row(children: [
+          const SizedBox(width: 8),
+          Expanded(child: Text('${tr("Bassi","Bass","Baixos")} · $symbol'
+            '${guide.span > 1 ? " · ${guide.span} ${tr("voci","entries","itens")}" : ""}',
+            style: const TextStyle(color: Color(0xff74251c), fontWeight: FontWeight.bold))),
+          IconButton(visualDensity: VisualDensity.compact, tooltip: state.tr.cancel,
+            icon: const Icon(Icons.close, color: Colors.black54, size: 18),
+            onPressed: _cancelBass),
+          IconButton(visualDensity: VisualDensity.compact, tooltip: tr('Applica','Apply','Aplicar'),
+            icon: const Icon(Icons.check, color: Color(0xff086355), size: 20),
+            onPressed: () => _applyBass(finish: true)),
+        ]),
         TextField(
         key: const ValueKey('score-bass-input'), controller: _bassText,
         focusNode: _bassFocus, autofocus: true, maxLines: 1,
@@ -537,7 +620,7 @@ class _DesktopScoreState extends State<DesktopScore> {
         cursorColor: const Color(0xffa52537), onEditingComplete: () {},
         onChanged: (_) => setState(() { _bassInvalid = false; _suggestion = 0; }),
         onSubmitted: (_) => _applyBass(finish: true),
-        onTapOutside: (_) { if (_bassDraft) _applyBass(); },
+        onTapOutside: (_) { if (_bassDraft || _guideEdit != null) _applyBass(); },
         decoration: InputDecoration(isDense: true, filled: true, fillColor: Colors.white,
           hintText: '$sample   ↵', hintStyle: const TextStyle(color: Colors.black54),
           errorText: _bassInvalid ? '$sample  ·  Cm  ·  C7' : null,
@@ -554,6 +637,16 @@ class _DesktopScoreState extends State<DesktopScore> {
                 child: Text(items[i], style: const TextStyle(color: Color(0xff802135))))),
           ]));
         }),
+        if (guide != null && guide.count > 1)
+          InkWell(onTap: () => setState(() => _wholeBlock = !_wholeBlock),
+            child: Row(children: [
+              Checkbox(value: _wholeBlock, visualDensity: VisualDensity.compact,
+                side: const BorderSide(color: Colors.black54),
+                activeColor: const Color(0xff086355), checkColor: Colors.white,
+                onChanged: (v) => setState(() => _wholeBlock = v!)),
+              Flexible(child: Text('${tr("Tutte le ripetizioni nel blocco", "All repeats in this section", "Todas as repetições na seção")} (${guide.count})',
+                style: const TextStyle(fontSize: 12, color: Colors.black87))),
+            ])),
       ]))));
   }
 
@@ -586,6 +679,8 @@ class _DesktopScoreState extends State<DesktopScore> {
       _pages = [];
       _regions = [];
       _diagrams = [];
+      _bassDiagrams = [];
+      _revealChord = null;
       return;
     }
     _refresh = Timer(const Duration(milliseconds: 150), () async {
@@ -607,6 +702,7 @@ class _DesktopScoreState extends State<DesktopScore> {
           _pages = pages;
           _regions = result.regions;
           _diagrams = result.diagrams;
+          _bassDiagrams = result.bassDiagrams;
           _ready = true;
         });
         final printRevision = _printRevision;
@@ -639,10 +735,12 @@ class _DesktopScoreState extends State<DesktopScore> {
   void didUpdateWidget(DesktopScore oldWidget) {
     super.didUpdateWidget(oldWidget);
     final state = widget.state;
-    final range = _bassInput ? (state.bassSelStart!, state.bassSelEnd!) : null;
+    if (state.bassMode || _guideEdit?.revision != widget.revision) _guideEdit = null;
+    final range = _bassInput && _guideEdit == null
+        ? (state.bassSelStart!, state.bassSelEnd!) : null;
     final saved = range == null || state.selectedBass == null || state.bassTargetEntry == null
         ? '' : formatBassPattern(state.bassTargetEntry!, italian: state.italian);
-    if (_inputRange != range || (saved != _originalBass && !_bassDraft)) {
+    if (_guideEdit == null && (_inputRange != range || (saved != _originalBass && !_bassDraft))) {
       _inputRange = range;
       _originalBass = saved;
       _bassText.value = TextEditingValue(text: saved, selection: TextSelection.collapsed(offset: saved.length));
@@ -783,6 +881,29 @@ class _DesktopScoreState extends State<DesktopScore> {
                 border: target == hit ? Border.all(color: const Color(0xFF986000), width: 1.5) : null,
               ))),
           ))),
+      if (_ready) for (final hit in _bassDiagrams.where((r) => r.page == index))
+        Positioned(left: hit.x * box.maxWidth, top: hit.y * box.maxHeight,
+          width: hit.w * box.maxWidth, height: hit.h * box.maxHeight,
+          child: Tooltip(message: switch(resolveLanguageCode(state.uiLang)) {
+            'it' => 'Doppio clic per modificare il giro di bassi',
+            'pt' => 'Clique duas vezes para editar os baixos',
+            _ => 'Double-click to edit the bass pattern',
+          }, child: MouseRegion(cursor: SystemMouseCursors.click,
+            onEnter: (_) => _hover.value = hit,
+            onExit: (_) { if (_hover.value == hit) _hover.value = null; },
+            child: GestureDetector(
+              key: ValueKey('bass-diagram-$index-${hit.index}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () { _scoreFocus.requestFocus(); _select(hit); },
+              onDoubleTap: () => _editGuide(hit),
+              onSecondaryTap: () => _editGuide(hit),
+              child: ValueListenableBuilder<Object?>(valueListenable: _hover,
+                builder: (_, target, child) => DecoratedBox(decoration: BoxDecoration(
+                  color: target == hit ? const Color(0x26b44829) : null,
+                  border: target == hit || _guideEdit?.hit == hit
+                      ? Border.all(color: const Color(0xff9b3826), width: 1.5) : null,
+                ))),
+            )))),
       if (_ready) for (final gap in scoreGaps(pageRegions))
         Positioned(left: gap.rect.left * box.maxWidth, top: gap.rect.top * box.maxHeight,
           width: gap.rect.width * box.maxWidth, height: gap.rect.height * box.maxHeight,
@@ -883,6 +1004,7 @@ class _DesktopScoreState extends State<DesktopScore> {
     };
     void changeGuides(VocalLayout layout, BassGuide guide) {
       if (layout == state.vocalLayout && guide == state.bassGuide) return;
+      if (_guideEdit != null && !_applyBass(finish: true)) return;
       final page = _firstPage(width);
       _revealChord = _regions.where((r)=>!r.bass && r.page==page).firstOrNull?.index;
       state.setScoreGuides(layout, guide);
@@ -992,6 +1114,7 @@ class _DesktopScoreState extends State<DesktopScore> {
     final editorWidth = (width * _editorFraction).clamp(470.0, width - 330);
     final state = widget.state;
     return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyN, control: true): _newScore,
       const SingleActivator(LogicalKeyboardKey.keyP, control: true): _printPreview,
       if (!_writing && state.bassMode && state.hasBassRange)
         const SingleActivator(LogicalKeyboardKey.enter): () => _applyBass(finish: true),
@@ -1015,6 +1138,9 @@ class _DesktopScoreState extends State<DesktopScore> {
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
           child: Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            TextFieldTapRegion(child: Tooltip(message: '${newScoreLabel(state)} (Ctrl+N)',
+              child: TextButton.icon(onPressed: _newScore,
+                icon: const Icon(Icons.note_add_outlined), label: Text(newScoreLabel(state))))),
             Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
             IconButton(icon: const Icon(Icons.edit_note), tooltip: _writeLabel,
               onPressed: () => _write()),

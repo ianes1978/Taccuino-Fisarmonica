@@ -15,6 +15,7 @@ import '../widgets/bass_board.dart';
 import '../widgets/piano_keyboard.dart';
 import '../widgets/score_view.dart';
 import '../widgets/desktop_score.dart';
+import '../widgets/new_score.dart';
 
 class HomeScreen extends StatelessWidget {
   final AppState state;
@@ -136,7 +137,11 @@ class _MenuButton extends StatelessWidget {
       color: Palette.panel,
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       onSelected: (v) {
-        if (v == 'quicksave') {
+        if (v == 'new') {
+          if (!DesktopScore.finishInput(context)) return;
+          requestNewScore(context, state, () => _quickSave(context, state),
+              () => _showSaveDialog(context, state));
+        } else if (v == 'quicksave') {
           _quickSave(context, state);
         } else if (v == 'saveas') {
           _showSaveDialog(context, state);
@@ -151,6 +156,7 @@ class _MenuButton extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
+        _menuItem('new', Icons.note_add_outlined, newScoreLabel(state)),
         _menuItem(
             'quicksave',
             Icons.save,
@@ -297,7 +303,7 @@ Future<void> _importJson(BuildContext context, AppState state) async {
   }
 }
 
-void _quickSave(BuildContext context, AppState state) {
+Future<void> _quickSave(BuildContext context, AppState state) async {
   if (state.isEmpty && state.loadedName == null) {
     _toast(context, state.tr.nothingToSave);
     return;
@@ -305,7 +311,7 @@ void _quickSave(BuildContext context, AppState state) {
   final name = state.loadedName;
   if (name == null) {
     // Nessun brano caricato: chiedi il nome.
-    _showSaveDialog(context, state);
+    await _showSaveDialog(context, state);
     return;
   }
   state.saveCurrentAs(name);

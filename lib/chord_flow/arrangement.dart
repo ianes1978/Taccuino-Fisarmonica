@@ -100,6 +100,17 @@ Entry bassSuggestion(Chord chord, int start, {int span = 1}) {
 
 typedef BassHint = ({Entry pattern, bool written});
 
+// Stessa identità nel PDF e nell'editor. I giri condivisi fra più voci
+// sono singole annotazioni e non vanno fusi con altre dello stesso tipo.
+String vocalPositionKey(Entry entry, BassHint? hint) {
+  final right =
+      '${entry.harmony} ${entry.midis} ${entry.midis.map(entry.fingerOf)}';
+  if (hint == null) return right;
+  final pattern = hint.pattern;
+  final anchor = pattern.anchorSpan > 1 ? pattern.anchorStart : '';
+  return '$right ${hint.written} $anchor ${formatBassPattern(pattern, italian: false)}';
+}
+
 /// Le annotazioni della mano sinistra prevalgono su ogni accompagnamento
 /// suggerito. La guida non inserisce né modifica voci nella sequenza.
 BassHint? vocalBassHint(

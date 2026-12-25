@@ -724,6 +724,61 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  BassHint? vocalHintAt(int index) {
+    if (index < 0 || index >= sequence.length || vocalLayout == VocalLayout.symbols) {
+      return null;
+    }
+    return vocalBassHint(sequence[index], index, bassSeq, bassGuide);
+  }
+
+  /// Trova le occorrenze rappresentate dalla stessa miniatura in questo
+  /// blocco, anche se il testo prosegue oltre il cambio di pagina.
+  List<int> vocalBassTargets(int index) {
+    final hint = vocalHintAt(index);
+    if (hint == null) return [];
+    if (vocalLayout == VocalLayout.detailed || hint.pattern.anchorSpan > 1) {
+      return [index];
+    }
+    bool inBlock(int i) => sequence[i].lyric != null || sequence[i].isLineBreak;
+    var first = index;
+    while (first > 0 && inBlock(first - 1)) {
+      first--;
+    }
+    final key = vocalPositionKey(sequence[index], hint);
+    return [
+      for (var i = first; i < sequence.length && inBlock(i); i++)
+        if (sequence[i].harmony != null &&
+            vocalPositionKey(sequence[i], vocalHintAt(i)) == key) i,
+    ];
+  }
+
+  /// Una sola operazione di annullamento anche quando cambia tutto il giro.
+  bool editVocalBass(int index, List<int> codes,
+      {required bool wholeBlock, Set<int> flats = const {}}) {
+    if (codes.any((c) => c < 0 || c >= 72)) return false;
+    final hint = vocalHintAt(index);
+    if (hint == null) return false;
+    if (codes.isEmpty && !hint.written) return true;
+    if (listEquals(codes, hint.pattern.basses) && setEquals(flats, hint.pattern.flats)) {
+      return true;
+    }
+    final indices = wholeBlock ? vocalBassTargets(index) : [index];
+    for (final i in indices) {
+      final existing = bassSeq.where((b) => b.anchorStart <= i && i < b.anchorEnd).firstOrNull;
+      if (codes.isEmpty) {
+        if (existing != null) bassSeq.remove(existing);
+      } else if (existing != null) {
+        existing.basses = List.of(codes);
+        existing.flats = Set.of(flats);
+      } else {
+        bassSeq.add(Entry.bass(codes, anchorStart: i)..flats = Set.of(flats));
+      }
+    }
+    bassSeq.sort((a, b) => a.anchorStart.compareTo(b.anchorStart));
+    _commit();
+    return true;
+  }
+
   bool setScoreBassPattern(List<int> codes, {Set<int> flats = const {}}) {
     if (!bassMode || !hasBassRange || codes.any((c) => c < 0 || c >= 72)) return false;
     final i = selectedBass;
@@ -1073,22 +1128,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A differenza di Svuota, scollega il nome e la cronologia precedenti.
+  void newScore() {
+    chordMode = runMode = false;
+    _openDocument(null);
+  }
+
   /// Carica una musica salvata nella sequenza di lavoro (copia profonda).
-  void loadSong(SavedSong song) {
+  void loadSong(SavedSong song) => _openDocument(song);
+
+  void _openDocument(SavedSong? song) {
     stopPlayback();
     sequence
       ..clear()
-      ..addAll(song.cloneEntries());
+      ..addAll(song?.cloneEntries() ?? const []);
     bassSeq
       ..clear()
-      ..addAll(song.cloneBassEntries());
+      ..addAll(song?.cloneBassEntries() ?? const []);
     bassSeq.sort((a, b) => a.anchorStart.compareTo(b.anchorStart));
     selected = null;
     selectedBass = null;
     bassSelStart = bassSelEnd = null;
     bassFocusIdx = null;
     focusMidi = null;
-    loadedName = song.name;
+    loadedName = song?.name;
     _savedContent = _content(sequence, bassSeq);
     _currentContent = _savedContent;
     _undo.clear();

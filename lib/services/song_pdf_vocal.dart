@@ -1,6 +1,7 @@
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../chord_flow/arrangement.dart';
 import '../models/entry.dart';
 import '../models/notation.dart';
 import 'song_pdf_bass.dart';
@@ -142,10 +143,7 @@ List<pw.Widget> groupVocalPages({
     free = height;
   }
 
-  String position(int i) {
-    final e = entries[i];
-    return '${e.harmony} ${e.midis} ${e.midis.map(e.fingerOf)} ${guides?.key(i)}';
-  }
+  String position(int i) => vocalPositionKey(entries[i], guides?.hints[i]);
 
   var i = 0;
   while (i < body.length) {

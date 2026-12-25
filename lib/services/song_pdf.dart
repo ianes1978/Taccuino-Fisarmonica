@@ -41,6 +41,9 @@ Future<Uint8List> buildSongPdf({
   required String language,
   List<ScoreRegion>? regions,
   List<ScoreRegion>? diagramRegions,
+  // A differenza delle etichette dei bassi, l'indice identifica la voce
+  // del cantato: il suggerimento può non avere ancora un appunto scritto.
+  List<ScoreRegion>? bassDiagramRegions,
   VocalLayout vocalLayout = VocalLayout.detailed,
   BassGuide bassGuide = BassGuide.off,
 }) {
@@ -91,7 +94,9 @@ Future<Uint8List> buildSongPdf({
       if (hint.written) shown.add(hint.pattern);
     }
     if (hints.isNotEmpty) {
-      guides = ScoreBassGuides(hints, italian: italian, language: language);
+      guides = ScoreBassGuides(hints, italian: italian, language: language,
+          mark: (child, index) => bassDiagramRegions == null
+              ? child : _ScoreMark(child, index, false, bassDiagramRegions));
     }
   }
 

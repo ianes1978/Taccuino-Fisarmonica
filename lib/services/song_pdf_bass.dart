@@ -7,20 +7,20 @@ import '../models/notation.dart';
 /// Le stesse dodici quinte di Taccuino, ruotate come nella vista
 /// orizzontale di Chord Flow. La griglia non si sposta fra due accordi.
 class ScoreBassGuides {
-  ScoreBassGuides(this.hints, {required this.italian, required this.language});
+  ScoreBassGuides(this.hints,
+      {required this.italian, required this.language, required this.mark});
 
   final Map<int, BassHint> hints;
   final bool italian;
   final String language;
-
-  // A parità di destra, due giri diversi devono avere due diagrammi.
-  String key(int index) {
-    final hint = hints[index];
-    if (hint == null) return '';
-    return '${hint.written} ${formatBassPattern(hint.pattern, italian: italian)}';
-  }
+  final pw.Widget Function(pw.Widget child, int index) mark;
 
   pw.Widget build(int index, {required bool faded}) {
+    final grid = _grid(index, faded: faded);
+    return hints.containsKey(index) ? mark(grid, index) : grid;
+  }
+
+  pw.Widget _grid(int index, {required bool faded}) {
     const width = 120.0;
     const gridHeight = 48.0;
     const pitch = 7.85;
